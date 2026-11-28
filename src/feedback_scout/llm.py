@@ -95,8 +95,8 @@ For every item return one label:
 - severity: 0 none or praise, 1 annoyance, 2 costs real time or money,
   3 blocker, data/trust problem, or a reason to leave.
 - sentiment: negative | mixed | neutral | positive.
-- scale: the size of the customer organisation, ONLY from what the item states.
-  Never guess from tone, writing style or topic.
+- scale: the size of the customer organisation, ONLY from what the item states
+  in its "who", "title" or "text" fields. Never guess from tone, style or topic.
   "enterprise": company revenue of $1B+ (e.g. Gartner bands "1B-10B USD",
   "10B+ USD", "30B+ USD"), 10,000+ employees (e.g. "10,001+ employees"), a named
   Fortune 500 / Global 2000 company, or stated spend on {company} of about
@@ -105,6 +105,13 @@ For every item return one label:
   year. Note: G2's "Enterprise (>1000 emp.)" segment alone means "mid", not
   "enterprise". "small": under 1,000 employees or small stated spend.
   "unknown": nothing stated (most forum posts and GitHub issues).
+  Spend: convert to a yearly figure before deciding ($50k/month = $600k/year,
+  so enterprise; $8k/year = small). Revenue bands: use the band's LOWER bound
+  ($50M-1B is mid; $1B-3B, $3B-10B, $10B-30B and 30B+ are enterprise).
+  Employee bands: 1,001-5,000 and 5,001-10,000 are mid; 10,001+ is enterprise.
+  If an item summarises several reviewers of different sizes, use the size of
+  the reviewer the specific point is attributed to; if it isn't attributable
+  to one reviewer, use "unknown".
 - scale_evidence: the exact stated fact you used (e.g. "Gartner: 10B+ USD,
   Banking", "says bill is $80k/month"), or empty when scale is unknown.
 Label every id you are given, and only those ids."""
@@ -247,6 +254,7 @@ class LLM:
                     "source": it.source,
                     "date": it.created_at,
                     "title": truncate(it.title, 200),
+                    "who": truncate(it.author, 300),
                     "text": truncate(it.text, 1500),
                 }
                 for it in batch

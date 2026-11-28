@@ -32,12 +32,16 @@ report what its public pages show:
 - the overall rating and number of reviews,
 - the published "what users like" and "what users dislike" themes, with the
   review counts the site shows for each theme,
-- any notable complaint that comes up repeatedly in visible review excerpts.
+- individual review excerpts that are visible, ONE ENTRY PER REVIEWER, with
+  that reviewer's details exactly as the site shows them (role, industry,
+  company size, revenue band, segment). Gartner shows revenue bands such as
+  "10B+ USD"; PeerSpot and TrustRadius show employee counts. Include critical
+  and mixed reviews from larger companies where you can find them.
 {since_line}
 Reply with ONLY a JSON array (no prose), at most {limit} entries. One entry per
 distinct point (a rating, a like theme, a dislike theme, a repeated complaint):
 {{"url": "...", "title": "page title", "date": "YYYY-MM-DD if shown, else empty",
-  "who": "site name, plus reviewer role/company size if it's one review",
+  "who": "site name; for one review, that reviewer's role, industry, company size and revenue band exactly as shown (e.g. 'Gartner: Data Engineer, Banking, 10B+ USD'); for a site-wide theme, just the site name",
   "feedback": "faithful paraphrase including any counts, e.g. 'G2 dislike theme: expensive due to unoptimized queries (53 reviews)'"}}
 Use only URLs that appeared in your search results. Don't quote long passages."""
 
@@ -49,11 +53,13 @@ What it covers: {description}
 Example phrasings: {queries}
 {since_line}
 Report the sites' published like/dislike themes that relate to the topic
-(with their review counts), and repeated points from visible review excerpts.
+(with their review counts), and individual review excerpts on the topic, ONE
+ENTRY PER REVIEWER, with that reviewer's role, industry, company size and
+revenue band exactly as the site shows them.
 
 Reply with ONLY a JSON array (no prose), at most {limit} entries:
 {{"url": "...", "title": "...", "date": "YYYY-MM-DD or empty",
-  "who": "site name, plus reviewer role/company size if it's one review",
+  "who": "site name; for one review, that reviewer's role, industry, company size and revenue band exactly as shown",
   "feedback": "faithful paraphrase including any counts"}}
 Use only URLs that appeared in your search results. Don't quote long passages."""
 

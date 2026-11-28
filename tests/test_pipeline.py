@@ -169,3 +169,14 @@ def test_load_run_tolerates_old_labels(tmp_path, plan):
     (tmp_path / "coverage.json").write_text("[]")
     _, _, labels, _ = load_run(tmp_path)
     assert labels[0].scale == "unknown"
+
+
+def test_labeller_sees_reviewer_details(settings, plan):
+    item = FeedbackItem(source="gartner", url="https://gartner.example/r", text="Costs are hard to predict.",
+                        author="Gartner: Data and Analytics Manager, Insurance, 10B-30B USD")
+    client = fake_client(tool_response("record_labels", {"labels": []}))
+    LLM(settings, client=client).label(plan, [item])
+    sent = client.messages.calls[0]["messages"][0]["content"]
+    system = client.messages.calls[0]["system"]
+    assert "10B-30B USD" in sent and '"who"' in sent
+    assert "$50k/month = $600k/year" in system and "10,001+ is enterprise" in system
