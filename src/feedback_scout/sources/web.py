@@ -92,8 +92,12 @@ class WebSearch(Source):
             since_line=f"Only feedback from {since.isoformat()} or later.\n" if since else "",
             limit=min(limit, 25),
         )
+        text, urls = self._run_search(prompt, {**WEB_SEARCH_TOOL, "max_uses": self.max_searches})
+        return parse_web_items(text, urls, self.name)
+
+    def _run_search(self, prompt: str, tool: dict) -> tuple[str, set[str]]:
+        """Run one Claude turn with the web search tool; return (final text, URLs seen)."""
         messages = [{"role": "user", "content": prompt}]
-        tool = {**WEB_SEARCH_TOOL, "max_uses": self.max_searches}
         seen_urls: set[str] = set()
         final_text = ""
         for _ in range(4):  # server tools can pause long turns; continue them
@@ -116,7 +120,7 @@ class WebSearch(Source):
                 final_text = ""
                 continue
             break
-        return parse_web_items(final_text, seen_urls, self.name)
+        return final_text, seen_urls
 
 
 def parse_web_items(text: str, allowed_urls: set[str], source: str) -> list[FeedbackItem]:

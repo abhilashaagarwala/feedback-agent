@@ -146,3 +146,25 @@ def test_web_collect_uses_search_tool(settings, plan):
     assert rep.status == "ok" and len(items) == 1 and items[0].theme_hint == "Query cost"
     tool = client.messages.calls[0]["tools"][0]
     assert tool["type"] == "web_search_20250305" and tool["max_uses"] == 2
+
+
+def test_reviewsites_restricts_domains_and_labels_sites(settings, plan):
+    from feedback_scout.sources.reviewsites import ReviewSites, site_label
+
+    result = SimpleNamespace(type="web_search_tool_result", content=[
+        SimpleNamespace(url="https://www.g2.com/products/snowflake/reviews"),
+        SimpleNamespace(url="https://www.gartner.com/reviews/vendor/snowflake"),
+    ])
+    overall = ('[{"url": "https://www.g2.com/products/snowflake/reviews", "title": "G2", "date": "", "who": "G2",'
+               ' "feedback": "G2 dislike theme: expensive (53 reviews)"},'
+               ' {"url": "https://www.gartner.com/reviews/vendor/snowflake", "title": "Gartner", "date": "", "who": "Gartner",'
+               ' "feedback": "4.6 from 547 reviews"},'
+               ' {"url": "https://made-up.example/x", "title": "x", "feedback": "invented"}]')
+    client = fake_client(text_response(overall, [result]), text_response("[]"), text_response("[]"))
+    items, rep = ReviewSites(settings, llm_client=client, max_searches=3).collect(plan, None, 10)
+
+    assert rep.status == "ok" and rep.queries_run == 3  # overall + one per theme
+    assert sorted(i.source for i in items) == ["g2", "gartner"]
+    tool = client.messages.calls[0]["tools"][0]
+    assert "g2.com" in tool["allowed_domains"] and tool["max_uses"] == 3
+    assert site_label("https://uk.capterra.com/p/1") == "capterra"

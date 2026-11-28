@@ -36,8 +36,8 @@ def make_source(name: str, settings: Settings, opts: RunOptions, llm: LLM | None
     cls = REGISTRY[name]
     if cls is Imports:
         return Imports(settings, folder=opts.imports_dir)
-    if cls is WebSearch:
-        return WebSearch(settings, llm_client=llm.client if llm else None, max_searches=opts.web_searches)
+    if issubclass(cls, WebSearch):
+        return cls(settings, llm_client=llm.client if llm else None, max_searches=opts.web_searches)
     return cls(settings)
 
 

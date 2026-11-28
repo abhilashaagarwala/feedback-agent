@@ -27,7 +27,8 @@ anywhere except the APIs listed below.
 | GitHub issues | [Official REST API](https://docs.github.com/en/rest/search/search) | Optional token | Searches the company's public repos/orgs only. |
 | Discourse forums | Public `search.json` on any Discourse forum | No | Many vendor communities run Discourse. Pass the forum URL with `--discourse`. |
 | General web | [Claude API web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) | Your Anthropic key | Blogs, write-ups, public pages. Billed by Anthropic per search. Only URLs actually returned by a search are kept. |
-| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot | **Your imports** | n/a | These sites have no public API for readers and their terms restrict automated collection, so feedback-scout does not scrape them. Copy or export reviews you read into `imports/` (format below) and they're analysed with everything else. |
+| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (summaries) | **Review sites source** (`reviewsites`): Claude API web search restricted to these domains | Your Anthropic key | Pulls each site's public ratings, review counts and like/dislike themes. Summary level only; nothing is scraped. On by default. |
+| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (individual reviews) | **Your imports** | n/a | These sites have no public API for readers and their terms restrict automated collection, so feedback-scout does not scrape them. Copy or export reviews you read into `imports/` (format below) and they're analysed with everything else. |
 
 Run `feedback-scout sources` to see which are configured.
 
@@ -97,7 +98,7 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--sources` | all except `stackoverflow` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,imports` |
+| `--sources` | all except `stackoverflow` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
 | `--since` | 3 years ago | Only feedback on or after this date |
 | `--per-query` | 25 | Results per query per source |
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
