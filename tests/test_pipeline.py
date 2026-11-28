@@ -174,7 +174,7 @@ def test_load_run_tolerates_old_labels(tmp_path, plan):
 def test_labeller_sees_reviewer_details(settings, plan):
     item = FeedbackItem(source="gartner", url="https://gartner.example/r", text="Costs are hard to predict.",
                         author="Gartner: Data and Analytics Manager, Insurance, 10B-30B USD")
-    client = fake_client(tool_response("record_labels", {"labels": []}))
+    client = fake_client(tool_response("record_labels", {"labels": []}), tool_response("record_labels", {"labels": []}))
     LLM(settings, client=client).label(plan, [item])
     sent = client.messages.calls[0]["messages"][0]["content"]
     system = client.messages.calls[0]["system"]
