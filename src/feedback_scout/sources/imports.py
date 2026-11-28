@@ -54,7 +54,7 @@ class Imports(Source):
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
         files = self._files()
         if not files:
-            return False, f"no files in {self.folder}/ (opt-in; see README "Advanced")"
+            return False, f"no files in {self.folder}/ (opt-in; see the README's Advanced section)"
         return True, f"{len(files)} file(s) in {self.folder}/"
 
     def search(self, query: str, since: date | None, limit: int, plan: Plan) -> list[FeedbackItem]:
