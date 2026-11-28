@@ -106,7 +106,7 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--sources` | all except `imports` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
+| `--sources` | all except `imports` (and `enterprise`, which `--min-scale` adds) | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,enterprise,imports` |
 | `--since` | 3 years ago | Only feedback on or after this date |
 | `--per-query` | 25 | Results per query per source |
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
@@ -128,9 +128,17 @@ reviewer or poster states (never guessed):
 
 Add `--min-scale enterprise` (or `mid`) to also get `report-enterprise.md` and
 `evidence-enterprise.csv` built from those customers only. The full report is
-still written. Expect the filtered set to be much smaller and to come mostly
-from Gartner Peer Insights and PeerSpot, which show company size; public
-posts almost never state spend. Every `evidence.csv` has `customer_scale` and
+still written.
+
+Because forum posts and GitHub issues almost never state company size,
+`--min-scale` also switches on the **large-company source** (`enterprise`). It
+runs three targeted Claude web searches for first-hand accounts from large,
+named organisations: engineering blogs and conference talks, news and public
+filings, and review-site reviews from $1B+ revenue or 10,000+ employee
+reviewers. It skips the vendor's own customer stories and partner marketing.
+That adds up to 12 web searches per run (about 12 cents at $10 per 1,000).
+Expect a modest set of items, mostly from Gartner, PeerSpot and named
+companies' blogs. Every `evidence.csv` has `customer_scale` and
 `scale_evidence` columns so you can filter it yourself.
 
 For a run made before scale labels existed, relabel the saved items (no new

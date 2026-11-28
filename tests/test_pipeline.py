@@ -144,6 +144,8 @@ def test_filtered_run_writes_both_reports(tmp_path, settings, plan):
     (imports / "gartner_snowflake.md").write_text("url: https://gartner.example/1\ndate: 2025-02-01\nBanking, 10B+ USD. Bills are unpredictable.\n", encoding="utf-8")
     item_id = FeedbackItem(source="gartner", url="https://gartner.example/1", text="Banking, 10B+ USD. Bills are unpredictable.", created_at="2025-02-01").id
     client = fake_client(
+        # the large-company source (added by min_scale) makes three search calls first
+        text_response("[]"), text_response("[]"), text_response("[]"),
         tool_response("record_labels", {"labels": [{"id": item_id, "relevant": True, "theme": "Query cost", "about_company": "yes",
                                                      "pain": "Unpredictable bills", "severity": 2, "sentiment": "negative",
                                                      "scale": "enterprise", "scale_evidence": "Gartner: 10B+ USD"}]}),
@@ -156,7 +158,7 @@ def test_filtered_run_writes_both_reports(tmp_path, settings, plan):
     assert path.name == "report-enterprise.md"
     assert (path.parent / "report.md").exists() and (path.parent / "evidence-enterprise.csv").exists()
     assert "enterprise and larger only" in path.read_text()
-    assert "customer_scale=enterprise (Gartner: 10B+ USD)" in client.messages.calls[2]["messages"][0]["content"]
+    assert "customer_scale=enterprise (Gartner: 10B+ USD)" in client.messages.calls[5]["messages"][0]["content"]
 
 
 def test_load_run_tolerates_old_labels(tmp_path, plan):
@@ -204,3 +206,14 @@ def test_label_handles_stringly_typed_output(settings, plan):
     assert lb.relevant is True and lb.scale == "mid"
     assert lc.relevant is False
     assert len(client.messages.calls) == 4
+
+
+def test_min_scale_adds_enterprise_source(tmp_path, settings, plan):
+    logs = []
+    client = fake_client()  # no LLM calls needed: enterprise source is skipped without a key in this settings copy
+    from feedback_scout.config import Settings
+    no_key = Settings()
+    opts = RunOptions(sources=["imports"], imports_dir=str(tmp_path / "none"), out_dir=str(tmp_path / "runs"), min_scale="enterprise")
+    run(no_key, opts, "Snowflake", "cost", plan=plan, llm=LLM(settings, client=client), log=logs.append)
+    assert any("Adding the large-company source" in m for m in logs)
+    assert any("Large-company accounts" in m for m in logs)

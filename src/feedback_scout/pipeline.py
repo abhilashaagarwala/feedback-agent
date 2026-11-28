@@ -102,6 +102,10 @@ def run(
     log: Log = print,
 ) -> Path:
     llm = llm or LLM(settings)
+    if opts.min_scale not in ("", "any") and "enterprise" not in opts.sources:
+        # Most public posts don't state company size; add the large-company search.
+        opts = replace(opts, sources=[*opts.sources, "enterprise"])
+        log("Adding the large-company source because --min-scale is set.")
     run_dir = new_run_dir(opts.out_dir, company)
 
     if plan is None:

@@ -184,3 +184,24 @@ def test_github_waits_and_retries_on_rate_limit(settings, plan):
     src._sleep = waits.append
     items = src.search("snowflake cost", None, 5, plan)
     assert calls["n"] == 2 and len(items) == 1 and waits == [1.0]
+
+
+def test_enterprise_source_three_calls_and_labels(settings, plan):
+    from feedback_scout.sources.enterprise import EnterpriseVoices
+
+    blog = SimpleNamespace(type="web_search_tool_result", content=[SimpleNamespace(url="https://tech.bigco.example/snowflake-costs")])
+    rev = SimpleNamespace(type="web_search_tool_result", content=[SimpleNamespace(url="https://www.gartner.com/reviews/x")])
+    client = fake_client(
+        text_response('[{"url": "https://tech.bigco.example/snowflake-costs", "title": "How we cut costs", "date": "2025-06-01",'
+                      ' "who": "BigCo (Fortune 500)", "feedback": "Bill grew 3x before attribution."}]', [blog]),
+        text_response("[]"),
+        text_response('[{"url": "https://www.gartner.com/reviews/x", "title": "r", "date": "2025-07-01",'
+                      ' "who": "Gartner: Data Engineer, Banking, 10B+ USD", "feedback": "Costs hard to predict."}]', [rev]),
+    )
+    items, rep = EnterpriseVoices(settings, llm_client=client, max_searches=5).collect(plan, None, 10)
+    assert rep.queries_run == 3 and rep.status == "ok"
+    assert sorted(i.source for i in items) == ["enterprise", "gartner"]
+    assert client.messages.calls[0]["tools"][0]["max_uses"] == 4
+    assert "allowed_domains" in client.messages.calls[2]["tools"][0]
+    assert "allowed_domains" not in client.messages.calls[0]["tools"][0]
+    assert EnterpriseVoices.default_enabled is False
