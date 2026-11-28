@@ -1,8 +1,10 @@
 """Stack Overflow (and other Stack Exchange sites) via the official API.
 
-OFF BY DEFAULT. Stack Exchange's terms require express prior written consent
-for automated collection used in generative-AI work. Read the current API
-Terms of Use and enable this source only if your use is permitted.
+ON BY DEFAULT, with a warning. Stack Exchange's terms require express prior
+written consent for automated collection used in generative-AI work, and this
+tool sends posts to Claude to summarise. Read the current API Terms of Use and
+leave this source out (--sources without stackoverflow) if your use isn't
+permitted.
 Docs: https://api.stackexchange.com/docs
 """
 
@@ -20,12 +22,11 @@ API = "https://api.stackexchange.com/2.3/search/advanced"
 class StackExchange(Source):
     name = "stackoverflow"
     label = "Stack Overflow"
-    default_enabled = False
     request_delay = 0.5
     site = "stackoverflow"
 
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
-        note = "opt-in: check Stack Exchange API terms for AI use before enabling"
+        note = "check Stack Exchange API terms on AI use (see README)"
         if not self.settings.stackexchange_key:
             note += "; no STACKEXCHANGE_KEY, so a low daily quota applies"
         return True, note

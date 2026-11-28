@@ -146,8 +146,8 @@ def cmd_run(args) -> int:
         print(f"Unknown source(s): {', '.join(unknown)}. Choose from {', '.join(REGISTRY)}", file=sys.stderr)
         return 2
     if "stackoverflow" in sources:
-        print("Note: Stack Exchange's terms require consent for automated collection used in generative AI. "
-              "Make sure your use is permitted.", file=sys.stderr)
+        print("Warning: Stack Overflow is included. Stack Exchange's API terms require their written consent for "
+              "automated collection used in generative-AI work. Leave it out of --sources if your use isn't permitted.", file=sys.stderr)
     today = date.today()
     since = date.fromisoformat(args.since) if args.since else today.replace(year=today.year - 3)
     opts = RunOptions(

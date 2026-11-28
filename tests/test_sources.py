@@ -70,8 +70,8 @@ def test_reddit_posts_and_comments(settings, plan):
     assert items[0].created_at == "2025-01-01"
 
 
-def test_stackexchange_is_opt_in(settings, plan):
-    assert StackExchange.default_enabled is False
+def test_stackexchange_on_by_default(settings, plan):
+    assert StackExchange.default_enabled is True
 
     def handler(request):
         assert request.url.params["site"] == "stackoverflow"

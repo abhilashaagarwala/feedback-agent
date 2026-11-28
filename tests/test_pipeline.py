@@ -113,5 +113,5 @@ def test_structured_output_retries_then_fails(settings):
 def test_imports_is_opt_in():
     from feedback_scout.sources import DEFAULT_SOURCES
 
-    assert "imports" not in DEFAULT_SOURCES and "stackoverflow" not in DEFAULT_SOURCES
+    assert "imports" not in DEFAULT_SOURCES and "stackoverflow" in DEFAULT_SOURCES
     assert "reviewsites" in DEFAULT_SOURCES

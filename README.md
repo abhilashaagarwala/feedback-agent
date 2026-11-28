@@ -23,13 +23,22 @@ anywhere except the APIs listed below.
 | --- | --- | --- | --- |
 | Hacker News | [Official Algolia search API](https://hn.algolia.com/api) | No | Developer-heavy audience. |
 | Reddit | [Official Data API](https://www.reddit.com/dev/api) | Yes: your own Reddit app | Free tier is for personal, non-commercial use; Reddit reviews API access requests; the terms forbid using the data to train AI models. feedback-scout only reads and summarises. |
-| Stack Overflow | [Official Stack Exchange API](https://api.stackexchange.com/docs) | Optional | **Off by default.** Stack Exchange's terms require express prior written consent for automated collection used in generative-AI work. Enable it only if your use is permitted. |
+| Stack Overflow | [Official Stack Exchange API](https://api.stackexchange.com/docs) | Optional | **On by default; see the warning below.** |
 | GitHub issues | [Official REST API](https://docs.github.com/en/rest/search/search) | Optional token | Searches the company's public repos/orgs only. |
 | Discourse forums | Public `search.json` on any Discourse forum | No | Many vendor communities run Discourse. Pass the forum URL with `--discourse`. |
 | General web | [Claude API web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) | Your Anthropic key | Blogs, write-ups, public pages. Billed by Anthropic per search. Only URLs actually returned by a search are kept. |
 | G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (summaries) | **Review sites source** (`reviewsites`): Claude API web search restricted to these domains | Your Anthropic key | Pulls each site's public ratings, review counts and like/dislike themes. Summary level only; nothing is scraped, since these sites have no reader API and their terms restrict automated collection. On by default. |
 
 Run `feedback-scout sources` to see which are configured.
+
+> **⚠️ Stack Overflow warning.** Stack Exchange's [API Terms of Use](https://stackoverflow.com/legal/api-terms-of-use)
+> require express prior written consent for automated collection used in
+> generative-AI work. feedback-scout sends the posts it collects to Claude to
+> summarise, so this likely applies to you. The source is on by default for
+> convenience: read the terms, and if your use isn't permitted, leave it out by
+> listing your sources explicitly, e.g.
+> `--sources hackernews,reddit,github,discourse,web,reviewsites`.
+> The tool prints this warning on every run that includes Stack Overflow.
 
 ## Install
 
@@ -97,7 +106,7 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--sources` | all except `stackoverflow` and `imports` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
+| `--sources` | all except `imports` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
 | `--since` | 3 years ago | Only feedback on or after this date |
 | `--per-query` | 25 | Results per query per source |
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
