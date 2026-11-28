@@ -121,20 +121,61 @@ def run(
 
     selected = round_robin(items, opts.max_items)
     log(f"Selected {len(selected)} of {len(items)} item(s) for labelling.")
-    labels = relabel(run_dir, plan, selected, llm, log)
+    try:
+        labels = relabel(run_dir, plan, selected, llm, log)
+    except Exception as exc:
+        raise RunInterrupted(run_dir, exc, labelled=False) from exc
 
-    if opts.min_scale in ("", "any"):
+    try:
+        if opts.min_scale in ("", "any"):
+            return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
+        # Filtered run: write the full report too, so nothing is lost.
+        write_report(run_dir, plan, selected, labels, reports, replace(opts, min_scale="any"), llm, log)
         return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
-    # Filtered run: write the full report too, so nothing is lost.
-    write_report(run_dir, plan, selected, labels, reports, replace(opts, min_scale="any"), llm, log)
-    return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
+    except Exception as exc:
+        raise RunInterrupted(run_dir, exc, labelled=True) from exc
+
+
+class RunInterrupted(Exception):
+    """A run stopped part-way (e.g. API credit ran out); progress is saved in run_dir."""
+
+    def __init__(self, run_dir: Path, cause: Exception, labelled: bool):
+        super().__init__(str(cause))
+        self.run_dir = run_dir
+        self.cause = cause
+        self.labelled = labelled  # True if labels.jsonl is complete
 
 
 def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log: Log = print) -> list[Label]:
-    """Label items with Claude and save labels.jsonl in the run folder."""
-    log(f"Labelling {len(items)} item(s)…")
-    labels = llm.label(plan, items, progress=lambda d, t: log(f"  {d}/{t}"))
+    """Label items with Claude and save labels.jsonl in the run folder.
+
+    Progress is saved after every batch in labels.partial.jsonl. If a previous
+    attempt stopped part-way, items it already labelled are not sent again.
+    """
+    partial = run_dir / "labels.partial.jsonl"
+    fields = set(Label.__dataclass_fields__)
+    done = {}
+    for d in _read_jsonl(partial):
+        lab = Label(**{k: v for k, v in d.items() if k in fields})
+        done[lab.id] = lab
+    todo = [it for it in items if it.id not in done]
+    if done:
+        log(f"Resuming: {len(done)} item(s) already labelled, {len(todo)} to go.")
+    else:
+        log(f"Labelling {len(todo)} item(s)…")
+
+    def save(batch: list[Label]) -> None:
+        with partial.open("a", encoding="utf-8") as fh:
+            for lab in batch:
+                fh.write(json.dumps(asdict(lab), ensure_ascii=False) + "\n")
+        for lab in batch:
+            done[lab.id] = lab
+
+    if todo:
+        llm.label(plan, todo, progress=lambda d, t: log(f"  {d}/{t}"), on_batch=save)
+    labels = [done.get(it.id, Label(id=it.id, relevant=False)) for it in items]
     _write_jsonl(run_dir / "labels.jsonl", [asdict(l) for l in labels])
+    partial.unlink(missing_ok=True)
     return labels
 
 

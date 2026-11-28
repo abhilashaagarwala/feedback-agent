@@ -171,6 +171,20 @@ Cost is driven by labelling (about one Claude call per 20 items) and web
 searches. The defaults cap labelling at 400 items. Use `feedback-scout plan`
 and a smaller `--max-items` or `--per-query` for a cheap first pass.
 
+### If a run stops part-way
+
+If the Claude API stops a run (for example, your credit balance runs out),
+everything collected so far stays in the run folder and labelling progress is
+saved after every batch of 20. The tool prints the exact command to finish,
+for example:
+
+```bash
+feedback-scout report runs/20261128-150334-snowflake --relabel --min-scale enterprise
+```
+
+Items that were already labelled are not sent again, and nothing is
+collected again.
+
 ## Advanced: your own files (`imports`)
 
 Off by default. Use it when you have feedback in files that no API reaches,

@@ -217,3 +217,64 @@ def test_min_scale_adds_enterprise_source(tmp_path, settings, plan):
     run(no_key, opts, "Snowflake", "cost", plan=plan, llm=LLM(settings, client=client), log=logs.append)
     assert any("Adding the large-company source" in m for m in logs)
     assert any("Large-company accounts" in m for m in logs)
+
+
+def _label_reply(items):
+    return tool_response("record_labels", {"labels": [
+        {"id": it.id, "relevant": True, "theme": "Query cost", "about_company": "yes", "pain": "p",
+         "severity": 1, "sentiment": "negative", "scale": "unknown", "scale_evidence": ""} for it in items]})
+
+
+def test_relabel_saves_progress_and_resumes(tmp_path, settings, plan):
+    from feedback_scout.pipeline import relabel
+
+    items = [_item("hn", f"u{i}") for i in range(30)]
+
+    class OutOfCredit(Exception):
+        pass
+
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def create(self, **kw):
+            self.calls += 1
+            if self.calls == 1:
+                return _label_reply(items[:20])
+            raise OutOfCredit("Your credit balance is too low")
+
+    from types import SimpleNamespace
+    flaky = SimpleNamespace(messages=Flaky())
+    import pytest
+    with pytest.raises(OutOfCredit):
+        relabel(tmp_path, plan, items, LLM(settings, client=flaky), log=lambda m: None)
+    assert len((tmp_path / "labels.partial.jsonl").read_text().splitlines()) == 20
+    assert not (tmp_path / "labels.jsonl").exists()
+
+    logs = []
+    client = fake_client(_label_reply(items[20:]))
+    labels = relabel(tmp_path, plan, items, LLM(settings, client=client), log=logs.append)
+    assert len(client.messages.calls) == 1  # only the 10 unfinished items were sent
+    sent = client.messages.calls[0]["messages"][0]["content"]
+    assert items[0].id not in sent and items[25].id in sent
+    assert all(l.relevant for l in labels) and len(labels) == 30
+    assert (tmp_path / "labels.jsonl").exists() and not (tmp_path / "labels.partial.jsonl").exists()
+    assert any("Resuming: 20" in m for m in logs)
+
+
+def test_cli_prints_resume_command_when_credit_runs_out(tmp_path, monkeypatch, capsys, settings, plan):
+    from feedback_scout import cli
+    from feedback_scout.pipeline import RunInterrupted
+
+    class Err(Exception):
+        body = {"type": "error", "error": {"message": "Your credit balance is too low to access the Anthropic API."}}
+
+    def boom(args):
+        raise RunInterrupted(tmp_path / "runs" / "x", Err(), labelled=False)
+
+    monkeypatch.setattr(cli, "cmd_run", boom)
+    code = cli.main(["run", "--company", "Snowflake", "--scope", "s", "--min-scale", "enterprise"])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "credit balance is too low" in err and "platform.claude.com/settings/billing" in err
+    assert "--relabel --min-scale enterprise" in err

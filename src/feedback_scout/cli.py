@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__
 from .config import Settings
 from .models import Plan
-from .pipeline import RunOptions, load_run, relabel, round_robin, run, write_report
+from .pipeline import RunInterrupted, RunOptions, load_run, relabel, round_robin, run, write_report
 from .sources import DEFAULT_SOURCES, REGISTRY
 
 
@@ -185,7 +185,10 @@ def cmd_report(args) -> int:
     llm = LLM(settings)
     if args.relabel:
         items = round_robin(items, args.max_items)
-        labels = relabel(run_dir, plan, items, llm, log)
+        try:
+            labels = relabel(run_dir, plan, items, llm, log)
+        except Exception as exc:
+            raise RunInterrupted(run_dir, exc, labelled=False) from exc
     elif args.min_scale != "any" and not any(l.scale != "unknown" for l in labels):
         print("This run's labels have no customer-scale information (made before that feature existed). "
               "Add --relabel to label the saved items again; collection is not repeated.", file=sys.stderr)
@@ -195,9 +198,33 @@ def cmd_report(args) -> int:
     return 0
 
 
+def _api_message(exc: Exception) -> str:
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])
+    return str(exc)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return {"sources": cmd_sources, "plan": cmd_plan, "run": cmd_run, "report": cmd_report}[args.command](args)
+    try:
+        return {"sources": cmd_sources, "plan": cmd_plan, "run": cmd_run, "report": cmd_report}[args.command](args)
+    except RunInterrupted as stop:
+        msg = _api_message(stop.cause)
+        extra = ""
+        if getattr(args, "min_scale", "any") not in ("", "any"):
+            extra += f" --min-scale {args.min_scale}"
+        if getattr(args, "rank", False):
+            extra += " --rank"
+        resume = f"feedback-scout report {stop.run_dir}{'' if stop.labelled else ' --relabel'}{extra}"
+        print(f"\nStopped: {msg}", file=sys.stderr)
+        if "credit balance" in msg.lower():
+            print("Add credits at https://platform.claude.com/settings/billing", file=sys.stderr)
+        print(f"Everything collected so far is saved in {stop.run_dir}.", file=sys.stderr)
+        print(f"To finish without collecting again (already-labelled items aren't re-sent):\n  {resume}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -286,7 +286,8 @@ class LLM:
 
     # --- step 2: label --------------------------------------------------------
 
-    def label(self, plan: Plan, items: list[FeedbackItem], batch_size: int = 20, progress=None) -> list[Label]:
+    def label(self, plan: Plan, items: list[FeedbackItem], batch_size: int = 20, progress=None, on_batch=None) -> list[Label]:
+        """Label items in batches. on_batch(labels) is called after each batch, so callers can save progress."""
         theme_list = "\n".join(f"- {t.name}: {t.description}" for t in plan.themes)
         system = LABEL_SYSTEM.format(company=plan.company)
         labels: list[Label] = []
@@ -319,8 +320,10 @@ class LLM:
                         got[raw["id"]] = _to_label(raw)
                 if got:
                     break
-            for it in batch:  # anything the model skipped counts as not relevant
-                labels.append(got.get(it.id, Label(id=it.id, relevant=False)))
+            batch_labels = [got.get(it.id, Label(id=it.id, relevant=False)) for it in batch]  # skipped = not relevant
+            labels.extend(batch_labels)
+            if on_batch:
+                on_batch(batch_labels)
             if progress:
                 progress(min(start + batch_size, len(items)), len(items))
         return labels
