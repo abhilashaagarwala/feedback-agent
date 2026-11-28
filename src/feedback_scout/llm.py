@@ -104,7 +104,12 @@ For every item return one label:
   "mid": revenue $50M-$1B, 1,000-10,000 employees, or stated spend $50k-$500k a
   year. Note: G2's "Enterprise (>1000 emp.)" segment alone means "mid", not
   "enterprise". "small": under 1,000 employees or small stated spend.
-  "unknown": nothing stated (most forum posts and GitHub issues).
+  "unknown": nothing stated (most forum posts and GitHub issues). Vague words
+  with no figure, band or named company ("a large enterprise", "a big bank",
+  "at scale") are "unknown". A named company counts as "enterprise" from its
+  name alone only if it is widely known to be Fortune 500 / Global 2000;
+  otherwise its size must be stated in the item. Do not use your own estimate
+  of a company's revenue or headcount.
   Spend: convert to a yearly figure before deciding ($50k/month = $600k/year,
   so enterprise; $8k/year = small). Revenue bands: use the band's LOWER bound
   ($50M-1B is mid; $1B-3B, $3B-10B, $10B-30B and 30B+ are enterprise).

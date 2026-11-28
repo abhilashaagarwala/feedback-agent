@@ -10,7 +10,9 @@ revenue / 10,000+ employee reviewers.
 
 from __future__ import annotations
 
+import re
 from datetime import date
+from urllib.parse import urlparse
 
 from ..models import FeedbackItem, Plan, SourceReport
 from .base import within
@@ -55,6 +57,17 @@ role, industry and size/revenue band exactly as shown.
 """ + COMMON_RULES
 
 
+def vendor_hosted(url: str, company: str) -> bool:
+    """True for pages on the vendor's own domain (its events, customer stories,
+    blog), which are marketing rather than first-hand customer feedback."""
+    slug = re.sub(r"[^a-z0-9]", "", company.lower())
+    host = (urlparse(url).hostname or "").lower()
+    if not slug or not host:
+        return False
+    labels = host.split(".")
+    return any(re.sub(r"[^a-z0-9]", "", part) == slug for part in labels[:-1])
+
+
 class EnterpriseVoices(WebSearch):
     name = "enterprise"
     label = "Large-company accounts (blogs, talks, news, $1B+ reviewers) via web search"
@@ -88,6 +101,8 @@ class EnterpriseVoices(WebSearch):
              {**WEB_SEARCH_TOOL, "max_uses": n, "allowed_domains": list(REVIEW_DOMAINS)}),
         ]
         items: list[FeedbackItem] = []
+        counts: list[str] = []
+        dropped = 0
         for kind, prompt, tool in calls:
             try:
                 text, urls = self._run_search(prompt, tool)
@@ -97,6 +112,10 @@ class EnterpriseVoices(WebSearch):
                 continue
             finally:
                 report.queries_run += 1
+            kept = [i for i in found if not vendor_hosted(i.url, plan.company)]
+            dropped += len(found) - len(kept)
+            found = kept
+            counts.append(f"{kind} {len(found)}")
             for item in found:
                 label = site_label(item.url)
                 item.source = label if label != "reviewsite" else "enterprise"
@@ -107,5 +126,8 @@ class EnterpriseVoices(WebSearch):
         items = [i for i in items if within(i, since)]
         report.collected = len(items)
         report.status = "error" if report.errors and not items else "ok"
-        report.note = report.errors[0] if report.status == "error" else why
+        detail = "; found: " + ", ".join(counts) if counts else ""
+        if dropped:
+            detail += f"; dropped {dropped} page(s) on {plan.company}'s own site"
+        report.note = report.errors[0] if report.status == "error" else why + detail
         return items, report

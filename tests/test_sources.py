@@ -205,3 +205,30 @@ def test_enterprise_source_three_calls_and_labels(settings, plan):
     assert "allowed_domains" in client.messages.calls[2]["tools"][0]
     assert "allowed_domains" not in client.messages.calls[0]["tools"][0]
     assert EnterpriseVoices.default_enabled is False
+
+
+def test_enterprise_source_drops_vendor_hosted_pages(settings, plan):
+    from feedback_scout.sources.enterprise import EnterpriseVoices, vendor_hosted
+
+    assert vendor_hosted("https://reg.snowflake.com/flow/summit25", "Snowflake")
+    assert vendor_hosted("https://www.snowflake.com/en/customers/x", "Snowflake")
+    assert not vendor_hosted("https://newrelic.com/blog/snowflake-to-iceberg", "Snowflake")
+    assert not vendor_hosted("https://snowflake-tips.example.com/x", "Snowflake")
+
+    found = SimpleNamespace(type="web_search_tool_result", content=[
+        SimpleNamespace(url="https://reg.snowflake.com/summit"), SimpleNamespace(url="https://eng.bigco.example/post")])
+    client = fake_client(
+        text_response('[{"url": "https://reg.snowflake.com/summit", "title": "Session", "who": "Citi", "feedback": "x"},'
+                      ' {"url": "https://eng.bigco.example/post", "title": "Post", "who": "BigCo (Fortune 500)", "feedback": "y"}]', [found]),
+        text_response("[]"),
+        text_response("[]"),
+    )
+    items, rep = EnterpriseVoices(settings, llm_client=client, max_searches=5).collect(plan, None, 10)
+    assert [i.url for i in items] == ["https://eng.bigco.example/post"]
+    assert "blogs and talks 1" in rep.note and "dropped 1" in rep.note
+
+
+def test_label_rules_reject_vague_and_estimated_size():
+    from feedback_scout.llm import LABEL_SYSTEM
+
+    assert "a large enterprise" in LABEL_SYSTEM and "own estimate" in LABEL_SYSTEM
