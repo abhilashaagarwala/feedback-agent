@@ -27,8 +27,7 @@ anywhere except the APIs listed below.
 | GitHub issues | [Official REST API](https://docs.github.com/en/rest/search/search) | Optional token | Searches the company's public repos/orgs only. |
 | Discourse forums | Public `search.json` on any Discourse forum | No | Many vendor communities run Discourse. Pass the forum URL with `--discourse`. |
 | General web | [Claude API web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) | Your Anthropic key | Blogs, write-ups, public pages. Billed by Anthropic per search. Only URLs actually returned by a search are kept. |
-| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (summaries) | **Review sites source** (`reviewsites`): Claude API web search restricted to these domains | Your Anthropic key | Pulls each site's public ratings, review counts and like/dislike themes. Summary level only; nothing is scraped. On by default. |
-| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (individual reviews) | **Your imports** | n/a | These sites have no public API for readers and their terms restrict automated collection, so feedback-scout does not scrape them. Copy or export reviews you read into `imports/` (format below) and they're analysed with everything else. |
+| G2, Capterra, Gartner Peer Insights, TrustRadius, PeerSpot (summaries) | **Review sites source** (`reviewsites`): Claude API web search restricted to these domains | Your Anthropic key | Pulls each site's public ratings, review counts and like/dislike themes. Summary level only; nothing is scraped, since these sites have no reader API and their terms restrict automated collection. On by default. |
 
 Run `feedback-scout sources` to see which are configured.
 
@@ -98,12 +97,11 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--sources` | all except `stackoverflow` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
+| `--sources` | all except `stackoverflow` and `imports` | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,imports` |
 | `--since` | 3 years ago | Only feedback on or after this date |
 | `--per-query` | 25 | Results per query per source |
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
 | `--web-searches` | 5 | Web searches per theme |
-| `--imports-dir` | `imports` | Folder of reviews you exported or copied |
 | `--context-file` | none | PDF or text with background, used for planning |
 
 Rewrite a report from a saved run (e.g. with `--rank`) without collecting again:
@@ -123,34 +121,44 @@ Each run writes a folder under `runs/`:
 | `plan.json` | The themes and queries used (reusable with `--plan-file`) |
 | `items.jsonl`, `labels.jsonl`, `coverage.json` | Raw collected items and labels |
 
-## Imports format (G2, Gartner, TrustRadius, PeerSpot, Capterra…)
-
-Put files in `imports/`. The part of the file name before the first `_` or `-`
-becomes the source label: `g2_snowflake.csv` shows up as `g2`.
-
-**CSV / JSON / JSONL**: one review per row/object. Recognised columns:
-`text` (or `review`, `body`, `content`, `comment`), `likes`, `dislikes`,
-`pros`, `cons`, `title`, `url`, `date`, `author`, `rating`.
-
-**Markdown / text**: reviews separated by a line containing only `---`.
-Optional header lines at the top of each review:
-
-```text
-url: https://www.g2.com/products/snowflake/reviews/...
-date: 2026-06-01
-title: Great engine, opaque costs
-Data Engineer, enterprise. Love the performance but we can't see cost per query...
----
-next review...
-```
-
-See `examples/imports/` for samples.
-
 ## Cost
 
 Cost is driven by labelling (about one Claude call per 20 items) and web
 searches. The defaults cap labelling at 400 items. Use `feedback-scout plan`
 and a smaller `--max-items` or `--per-query` for a cheap first pass.
+
+## Advanced: your own files (`imports`)
+
+Off by default. Use it when you have feedback in files that no API reaches,
+for example a review export from a vendor portal you have access to, customer
+interview notes, survey answers or support tickets. Turn it on by naming it:
+
+```bash
+feedback-scout run --company "Snowflake" --scope "..." \
+  --sources hackernews,web,reviewsites,imports --imports-dir imports/snowflake
+```
+
+Keep one folder per company: every file in `--imports-dir` is read. The part
+of a file name before the first `_` or `-` becomes the source label
+(`interviews_snowflake.md` shows up as `interviews`).
+
+**CSV / JSON / JSONL**: one item per row/object. Recognised columns:
+`text` (or `review`, `body`, `content`, `comment`), `likes`, `dislikes`,
+`pros`, `cons`, `title`, `url`, `date`, `author`, `rating`.
+
+**Markdown / text**: items separated by a line containing only `---`.
+Optional header lines at the top of each item:
+
+```text
+url: https://example.com/where-this-came-from
+date: 2026-06-01
+title: Short summary
+Who said it (role, company size), then what they said...
+---
+next item...
+```
+
+See `examples/imports/` for samples.
 
 ## Responsible use
 

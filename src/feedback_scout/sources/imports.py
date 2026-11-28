@@ -1,9 +1,9 @@
-"""Reviews you export or copy by hand (G2, Gartner Peer Insights, TrustRadius,
-PeerSpot, Capterra, a vendor forum, interview notes...).
+"""Feedback from your own files (OPT-IN): a vendor-portal export, interview
+notes, survey answers, support tickets, or reviews you copied by hand.
 
-Those sites don't offer a public API for readers, and their terms restrict
-automated collection, so feedback-scout never scrapes them. Instead, save what
-you read into the imports folder and it is analysed with everything else.
+Enable it with --sources ...,imports. Review sites such as G2 or Gartner have
+no public API for readers and restrict automated collection, so feedback-scout
+never scrapes them; their public summaries come from the reviewsites source.
 
 File naming: the part before the first "_" or "-" becomes the source label,
 e.g. ``g2_snowflake.csv`` -> ``g2``, ``gartner-notes.md`` -> ``gartner``.
@@ -35,7 +35,8 @@ META = re.compile(r"^(url|date|title|author|source)\s*:\s*(.+)$", re.IGNORECASE)
 
 class Imports(Source):
     name = "imports"
-    label = "Your imports (review sites)"
+    label = "Your imports"
+    default_enabled = False  # opt-in: --sources ...,imports
     request_delay = 0
 
     def __init__(self, *args, folder: str | Path = "imports", **kwargs):
@@ -53,7 +54,7 @@ class Imports(Source):
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
         files = self._files()
         if not files:
-            return False, f"no files in {self.folder}/ (add exported or copied reviews there)"
+            return False, f"no files in {self.folder}/ (opt-in; see README "Advanced")"
         return True, f"{len(files)} file(s) in {self.folder}/"
 
     def search(self, query: str, since: date | None, limit: int, plan: Plan) -> list[FeedbackItem]:

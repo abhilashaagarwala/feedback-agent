@@ -68,7 +68,7 @@ def test_full_run_offline(tmp_path, settings, plan):
 
     text = report_path.read_text(encoding="utf-8")
     assert "# Customer feedback: Snowflake" in text
-    assert "| Your imports (review sites) | ok | 1 | 1 |" in text
+    assert "| Your imports | ok | 1 | 1 |" in text
     assert "1. [The bill is unpredictable" in text and "https://g2.example/1" in text
     assert (report_path.parent / "evidence.csv").exists()
 
@@ -108,3 +108,10 @@ def test_structured_output_retries_then_fails(settings):
     with pytest.raises(RuntimeError, match="did not call"):
         LLM(settings, client=client).plan("Snowflake", "scope")
     assert len(client.messages.calls) == 2
+
+
+def test_imports_is_opt_in():
+    from feedback_scout.sources import DEFAULT_SOURCES
+
+    assert "imports" not in DEFAULT_SOURCES and "stackoverflow" not in DEFAULT_SOURCES
+    assert "reviewsites" in DEFAULT_SOURCES
