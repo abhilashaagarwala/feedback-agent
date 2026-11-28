@@ -56,8 +56,10 @@ LABEL_TOOL = {
                         "pain": {"type": "string"},
                         "severity": {"type": "integer", "minimum": 0, "maximum": 3},
                         "sentiment": {"type": "string", "enum": ["negative", "mixed", "neutral", "positive"]},
+                        "scale": {"type": "string", "enum": ["enterprise", "mid", "small", "unknown"]},
+                        "scale_evidence": {"type": "string"},
                     },
-                    "required": ["id", "relevant", "theme", "about_company", "pain", "severity", "sentiment"],
+                    "required": ["id", "relevant", "theme", "about_company", "pain", "severity", "sentiment", "scale", "scale_evidence"],
                 },
             }
         },
@@ -93,6 +95,18 @@ For every item return one label:
 - severity: 0 none or praise, 1 annoyance, 2 costs real time or money,
   3 blocker, data/trust problem, or a reason to leave.
 - sentiment: negative | mixed | neutral | positive.
+- scale: the size of the customer organisation, ONLY from what the item states.
+  Never guess from tone, writing style or topic.
+  "enterprise": company revenue of $1B+ (e.g. Gartner bands "1B-10B USD",
+  "10B+ USD", "30B+ USD"), 10,000+ employees (e.g. "10,001+ employees"), a named
+  Fortune 500 / Global 2000 company, or stated spend on {company} of about
+  $500k+ a year (e.g. "$50k a month", "seven-figure contract").
+  "mid": revenue $50M-$1B, 1,000-10,000 employees, or stated spend $50k-$500k a
+  year. Note: G2's "Enterprise (>1000 emp.)" segment alone means "mid", not
+  "enterprise". "small": under 1,000 employees or small stated spend.
+  "unknown": nothing stated (most forum posts and GitHub issues).
+- scale_evidence: the exact stated fact you used (e.g. "Gartner: 10B+ USD,
+  Banking", "says bill is $80k/month"), or empty when scale is unknown.
 Label every id you are given, and only those ids."""
 
 REPORT_SYSTEM = """You write evidence reports from public customer feedback.
@@ -260,7 +274,8 @@ class LLM:
         for n, it, lab in numbered:
             lines.append(
                 f"[{n}] theme={lab.theme} | source={it.source} | date={it.created_at or 'unknown'} | "
-                f"about_company={lab.about_company} | severity={lab.severity} | sentiment={lab.sentiment}\n"
+                f"about_company={lab.about_company} | severity={lab.severity} | sentiment={lab.sentiment} | "
+                f"customer_scale={lab.scale}{(' (' + lab.scale_evidence + ')') if lab.scale_evidence else ''}\n"
                 f"    pain: {lab.pain}\n    text: {truncate(it.text, 700)}"
             )
         themes = "\n".join(f"- {t.name}: {t.description}" for t in plan.themes)

@@ -92,6 +92,19 @@ class Label:
     pain: str = ""
     severity: int = 0  # 0 none, 1 annoyance, 2 real cost, 3 blocker / trust / money
     sentiment: str = "neutral"
+    scale: str = "unknown"  # enterprise | mid | small | unknown (customer size, only as stated)
+    scale_evidence: str = ""
+
+
+SCALES = ("enterprise", "mid", "small", "unknown")
+
+
+def meets_scale(label: "Label", min_scale: str) -> bool:
+    """True if the label's customer scale is at least min_scale ("any" lets everything through)."""
+    if min_scale in ("", "any", None):
+        return True
+    rank = {"enterprise": 3, "mid": 2, "small": 1, "unknown": 0}
+    return rank.get(label.scale, 0) >= rank.get(min_scale, 0)
 
 
 @dataclass

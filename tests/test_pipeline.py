@@ -115,3 +115,57 @@ def test_imports_is_opt_in():
 
     assert "imports" not in DEFAULT_SOURCES and "stackoverflow" in DEFAULT_SOURCES
     assert "reviewsites" in DEFAULT_SOURCES
+
+
+def test_min_scale_filter_and_csv_columns(tmp_path, plan):
+    from feedback_scout.models import Label, meets_scale
+    from feedback_scout.report import write_evidence_csv
+
+    big, mid, unk = _item("gartner", "g1"), _item("g2", "g2"), _item("hn", "h1")
+    labels = [
+        Label(id=big.id, relevant=True, theme="Query cost", severity=2, scale="enterprise", scale_evidence="Gartner: 10B+ USD"),
+        Label(id=mid.id, relevant=True, theme="Query cost", severity=3, scale="mid", scale_evidence="G2: Enterprise (>1000 emp.)"),
+        Label(id=unk.id, relevant=True, theme="Query cost", severity=3),
+    ]
+    assert [it.url for _, it, _ in number_relevant([big, mid, unk], labels, plan, min_scale="enterprise")] == ["g1"]
+    assert {it.url for _, it, _ in number_relevant([big, mid, unk], labels, plan, min_scale="mid")} == {"g1", "g2"}
+    assert len(number_relevant([big, mid, unk], labels, plan)) == 3
+    assert meets_scale(labels[2], "any") and not meets_scale(labels[2], "mid")
+
+    out = tmp_path / "e.csv"
+    write_evidence_csv(out, number_relevant([big], labels, plan))
+    header, row = out.read_text().splitlines()[:2]
+    assert "customer_scale,scale_evidence" in header and "Gartner: 10B+ USD" in row
+
+
+def test_filtered_run_writes_both_reports(tmp_path, settings, plan):
+    imports = tmp_path / "imports"
+    imports.mkdir()
+    (imports / "gartner_snowflake.md").write_text("url: https://gartner.example/1\ndate: 2025-02-01\nBanking, 10B+ USD. Bills are unpredictable.\n", encoding="utf-8")
+    item_id = FeedbackItem(source="gartner", url="https://gartner.example/1", text="Banking, 10B+ USD. Bills are unpredictable.", created_at="2025-02-01").id
+    client = fake_client(
+        tool_response("record_labels", {"labels": [{"id": item_id, "relevant": True, "theme": "Query cost", "about_company": "yes",
+                                                     "pain": "Unpredictable bills", "severity": 2, "sentiment": "negative",
+                                                     "scale": "enterprise", "scale_evidence": "Gartner: 10B+ USD"}]}),
+        text_response("## Summary\n\n- full [1]"),
+        text_response("## Summary\n\n- enterprise [1]"),
+    )
+    opts = RunOptions(sources=["imports"], since=date(2024, 1, 1), imports_dir=str(imports),
+                      out_dir=str(tmp_path / "runs"), min_scale="enterprise")
+    path = run(settings, opts, "Snowflake", "cost", plan=plan, llm=LLM(settings, client=client), log=lambda m: None)
+    assert path.name == "report-enterprise.md"
+    assert (path.parent / "report.md").exists() and (path.parent / "evidence-enterprise.csv").exists()
+    assert "enterprise and larger only" in path.read_text()
+    assert "customer_scale=enterprise (Gartner: 10B+ USD)" in client.messages.calls[2]["messages"][0]["content"]
+
+
+def test_load_run_tolerates_old_labels(tmp_path, plan):
+    import json
+    from feedback_scout.pipeline import load_run
+
+    (tmp_path / "plan.json").write_text(json.dumps(plan.to_dict()))
+    (tmp_path / "items.jsonl").write_text("")
+    (tmp_path / "labels.jsonl").write_text(json.dumps({"id": "x", "relevant": True, "theme": "Query cost"}) + "\n")
+    (tmp_path / "coverage.json").write_text("[]")
+    _, _, labels, _ = load_run(tmp_path)
+    assert labels[0].scale == "unknown"

@@ -112,6 +112,33 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
 | `--web-searches` | 5 | Web searches per theme |
 | `--context-file` | none | PDF or text with background, used for planning |
+| `--min-scale` | `any` | `mid` or `enterprise`: also write `report-<scale>.md` from larger customers only (see below) |
+
+### Focus on large customers
+
+Every item is labelled with a **customer scale**, based only on what the
+reviewer or poster states (never guessed):
+
+| Scale | Counts as |
+| --- | --- |
+| `enterprise` | $1B+ company revenue (e.g. Gartner "10B+ USD"), 10,000+ employees, a named Fortune 500 / Global 2000 company, or stated spend of about $500k+ a year (e.g. "$50k a month") |
+| `mid` | $50M–$1B revenue, 1,000–10,000 employees (this includes G2's "Enterprise (>1000 emp.)" segment), or stated spend of $50k–$500k a year |
+| `small` | Under 1,000 employees or small stated spend |
+| `unknown` | Nothing stated: most forum posts and GitHub issues |
+
+Add `--min-scale enterprise` (or `mid`) to also get `report-enterprise.md` and
+`evidence-enterprise.csv` built from those customers only. The full report is
+still written. Expect the filtered set to be much smaller and to come mostly
+from Gartner Peer Insights and PeerSpot, which show company size; public
+posts almost never state spend. Every `evidence.csv` has `customer_scale` and
+`scale_evidence` columns so you can filter it yourself.
+
+For a run made before scale labels existed, relabel the saved items (no new
+collection, only labelling cost):
+
+```bash
+feedback-scout report runs/<run-folder> --min-scale enterprise --relabel
+```
 
 Rewrite a report from a saved run (e.g. with `--rank`) without collecting again:
 

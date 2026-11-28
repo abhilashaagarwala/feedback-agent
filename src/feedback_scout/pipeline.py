@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
@@ -28,6 +28,7 @@ class RunOptions:
     imports_dir: str = "imports"
     web_searches: int = 5
     rank: bool = False
+    min_scale: str = "any"
     out_dir: str = "runs"
     extra: dict = field(default_factory=dict)
 
@@ -115,28 +116,45 @@ def run(
     (run_dir / "coverage.json").write_text(json.dumps([asdict(r) for r in reports], indent=2), encoding="utf-8")
 
     selected = round_robin(items, opts.max_items)
-    log(f"Labelling {len(selected)} of {len(items)} item(s)…")
-    labels = llm.label(plan, selected, progress=lambda d, t: log(f"  {d}/{t}"))
-    _write_jsonl(run_dir / "labels.jsonl", [asdict(l) for l in labels])
+    log(f"Selected {len(selected)} of {len(items)} item(s) for labelling.")
+    labels = relabel(run_dir, plan, selected, llm, log)
 
+    if opts.min_scale in ("", "any"):
+        return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
+    # Filtered run: write the full report too, so nothing is lost.
+    write_report(run_dir, plan, selected, labels, reports, replace(opts, min_scale="any"), llm, log)
     return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
 
 
+def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log: Log = print) -> list[Label]:
+    """Label items with Claude and save labels.jsonl in the run folder."""
+    log(f"Labelling {len(items)} item(s)…")
+    labels = llm.label(plan, items, progress=lambda d, t: log(f"  {d}/{t}"))
+    _write_jsonl(run_dir / "labels.jsonl", [asdict(l) for l in labels])
+    return labels
+
+
 def write_report(run_dir: Path, plan: Plan, items, labels, reports, opts: RunOptions, llm: LLM, log: Log = print) -> Path:
-    numbered = number_relevant(items, labels, plan)
+    numbered = number_relevant(items, labels, plan, min_scale=opts.min_scale)
+    suffix = "" if opts.min_scale in ("", "any") else f"-{opts.min_scale}"
     relevant_by_source: dict[str, int] = {}
     for _, it, _ in numbered:
         key = it.extra.get("collector", it.source)
         relevant_by_source[key] = relevant_by_source.get(key, 0) + 1
     cov = coverage_markdown(reports, relevant_by_source)
     if not numbered:
-        body = "_No relevant feedback was found. Check the coverage table: sources may be skipped or the queries too narrow._"
+        body = (
+            "_No relevant feedback was found. Check the coverage table: sources may be skipped or the queries too narrow._"
+            if not suffix else
+            f"_No relevant feedback from {opts.min_scale}-scale customers was found. Most public posts don't state company size; "
+            "try --min-scale mid, or rerun without --min-scale._"
+        )
     else:
         log(f"Writing report from {len(numbered)} relevant item(s)…")
         body = llm.write_report(plan, numbered, cov, opts.rank)
-    report_path = run_dir / "report.md"
-    report_path.write_text(assemble(plan, body, cov, numbered, opts.since), encoding="utf-8")
-    write_evidence_csv(run_dir / "evidence.csv", numbered)
+    report_path = run_dir / f"report{suffix}.md"
+    report_path.write_text(assemble(plan, body, cov, numbered, opts.since, opts.min_scale), encoding="utf-8")
+    write_evidence_csv(run_dir / f"evidence{suffix}.csv", numbered)
     log(f"Done: {report_path}")
     return report_path
 
@@ -144,7 +162,8 @@ def write_report(run_dir: Path, plan: Plan, items, labels, reports, opts: RunOpt
 def load_run(run_dir: Path) -> tuple[Plan, list[FeedbackItem], list[Label], list[SourceReport]]:
     plan = Plan.from_dict(json.loads((run_dir / "plan.json").read_text(encoding="utf-8")))
     items = [FeedbackItem.from_dict(d) for d in _read_jsonl(run_dir / "items.jsonl")]
-    labels = [Label(**d) for d in _read_jsonl(run_dir / "labels.jsonl")]
+    fields = set(Label.__dataclass_fields__)
+    labels = [Label(**{k: v for k, v in d.items() if k in fields}) for d in _read_jsonl(run_dir / "labels.jsonl")]
     reports = [SourceReport(**d) for d in json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))]
     return plan, items, labels, reports
 

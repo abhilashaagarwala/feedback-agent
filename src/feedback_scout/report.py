@@ -6,7 +6,7 @@ import csv
 from datetime import date
 from pathlib import Path
 
-from .models import FeedbackItem, Label, Plan, SourceReport
+from .models import FeedbackItem, Label, Plan, SourceReport, meets_scale
 from .sources import REGISTRY
 
 
@@ -23,15 +23,15 @@ def coverage_markdown(reports: list[SourceReport], relevant_by_source: dict[str,
 
 
 def number_relevant(
-    items: list[FeedbackItem], labels: list[Label], plan: Plan, per_theme: int = 60
+    items: list[FeedbackItem], labels: list[Label], plan: Plan, per_theme: int = 60, min_scale: str = "any"
 ) -> list[tuple[int, FeedbackItem, Label]]:
-    """Pick the relevant items, strongest first within each theme, and number them."""
+    """Pick the relevant items (at or above min_scale), strongest first within each theme, and number them."""
     by_id = {l.id: l for l in labels}
     order = [t.name for t in plan.themes] + ["other"]
     buckets: dict[str, list[tuple[FeedbackItem, Label]]] = {name: [] for name in order}
     for it in items:
         lab = by_id.get(it.id)
-        if not lab or not lab.relevant:
+        if not lab or not lab.relevant or not meets_scale(lab, min_scale):
             continue
         theme = lab.theme if lab.theme in buckets else "other"
         buckets[theme].append((it, lab))
@@ -59,14 +59,20 @@ def sources_markdown(numbered: list[tuple[int, FeedbackItem, Label]]) -> str:
     return "\n".join(lines)
 
 
-def assemble(plan: Plan, body: str, coverage_md: str, numbered, since: date | None) -> str:
+def assemble(plan: Plan, body: str, coverage_md: str, numbered, since: date | None, min_scale: str = "any") -> str:
+    scale_line = (
+        f"**Customers:** {min_scale} and larger only (by stated company size or spend; items with no stated size are excluded)  "
+        if min_scale not in ("", "any", None) else ""
+    )
     header = [
         f"# Customer feedback: {plan.company}",
         "",
         f"**Scope:** {plan.scope}  ",
         f"**Themes:** {', '.join(t.name for t in plan.themes)}  ",
         f"**Run date:** {date.today().isoformat()}"
-        + (f" · feedback since {since.isoformat()}" if since else ""),
+        + (f" · feedback since {since.isoformat()}" if since else "")
+        + ("  " if scale_line else ""),
+        *([scale_line] if scale_line else []),
         "",
         "## Coverage",
         "",
@@ -79,6 +85,8 @@ def assemble(plan: Plan, body: str, coverage_md: str, numbered, since: date | No
 def write_evidence_csv(path: Path, numbered) -> None:
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["n", "theme", "source", "date", "about_company", "severity", "sentiment", "pain", "url", "title"])
+        w.writerow(["n", "theme", "source", "date", "about_company", "customer_scale", "scale_evidence",
+                    "severity", "sentiment", "pain", "url", "title"])
         for n, it, lab in numbered:
-            w.writerow([n, lab.theme, it.source, it.created_at, lab.about_company, lab.severity, lab.sentiment, lab.pain, it.url, it.title])
+            w.writerow([n, lab.theme, it.source, it.created_at, lab.about_company, lab.scale, lab.scale_evidence,
+                        lab.severity, lab.sentiment, lab.pain, it.url, it.title])
