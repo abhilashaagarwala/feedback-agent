@@ -168,3 +168,19 @@ def test_reviewsites_restricts_domains_and_labels_sites(settings, plan):
     tool = client.messages.calls[0]["tools"][0]
     assert "g2.com" in tool["allowed_domains"] and tool["max_uses"] == 3
     assert site_label("https://uk.capterra.com/p/1") == "capterra"
+
+
+def test_github_waits_and_retries_on_rate_limit(settings, plan):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "0"}, json={})
+        return httpx.Response(200, json={"items": [{"html_url": "https://github.com/snowflakedb/x/issues/2", "title": "t", "body": "b", "created_at": "2025-03-01T00:00:00Z", "user": {"login": "z"}}]})
+
+    src = GitHubIssues(settings, http=mock_http(handler))
+    waits = []
+    src._sleep = waits.append
+    items = src.search("snowflake cost", None, 5, plan)
+    assert calls["n"] == 2 and len(items) == 1 and waits == [1.0]
