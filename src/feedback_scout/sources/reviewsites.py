@@ -64,15 +64,41 @@ Reply with ONLY a JSON array (no prose), at most {limit} entries:
 Use only URLs that appeared in your search results. Don't quote long passages."""
 
 
+SIZED_THEME_PROMPT = """Search G2, Gartner Peer Insights, TrustRadius, Capterra and PeerSpot for
+individual reviews of {company} on this topic, written by {size_desc}.
+
+Topic: {theme}
+What it covers: {description}
+{since_line}
+Only include reviews where the site shows the reviewer's company size or revenue
+band. Prefer critical and mixed reviews. ONE ENTRY PER REVIEWER.
+
+Reply with ONLY a JSON array (no prose), at most {limit} entries:
+{{"url": "...", "title": "...", "date": "YYYY-MM-DD or empty",
+  "who": "site name, then the reviewer's role, industry, company size and revenue band exactly as shown (e.g. 'G2: Data Engineer, Mid-Market (51-1000 emp.)')",
+  "feedback": "faithful paraphrase of what this reviewer said on the topic"}}
+Use only URLs that appeared in your search results. Don't quote long passages."""
+
+SIZE_GROUPS = {
+    "large": "reviewers at LARGE organisations: Gartner revenue bands 1B-3B USD, 3B-10B USD, "
+             "10B-30B USD or 30B+ USD, or 10,001+ employees on PeerSpot or TrustRadius",
+    "smaller": "reviewers at MID-SIZE and SMALL organisations: Gartner revenue bands under 50M USD or "
+               "50M-1B USD, G2 'Small-Business' or 'Mid-Market' reviewers, or under 10,000 employees on "
+               "Capterra, PeerSpot or TrustRadius",
+}
+
+
 class ReviewSites(WebSearch):
     name = "reviewsites"
     label = "Review sites (G2, Gartner, TrustRadius, Capterra, PeerSpot) via web search"
+    by_size = False  # set by --split-scale: per theme, one search for large and one for smaller reviewers
 
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
         ok, why = super().status(plan)
         if not ok:
             return ok, why
-        return True, f"summary level only; up to {self.max_searches} searches per call (billed by Anthropic)"
+        extra = "; plus per-theme searches for large and smaller reviewers" if self.by_size else ""
+        return True, f"summary level only; up to {self.max_searches} searches per call{extra} (billed by Anthropic)"
 
     def _tool(self) -> dict:
         return {**WEB_SEARCH_TOOL, "max_uses": self.max_searches, "allowed_domains": list(REVIEW_DOMAINS)}
@@ -89,6 +115,13 @@ class ReviewSites(WebSearch):
         ]
         for theme in plan.themes:
             calls.append((theme.name, self._theme_prompt(plan, theme, since_line, limit)))
+        if self.by_size:
+            for theme in plan.themes:
+                for group, desc in SIZE_GROUPS.items():
+                    calls.append((theme.name, SIZED_THEME_PROMPT.format(
+                        company=plan.company, size_desc=desc, theme=theme.name,
+                        description=theme.description or theme.name, since_line=since_line, limit=min(limit, 15),
+                    )))
 
         items: list[FeedbackItem] = []
         for theme_name, prompt in calls:

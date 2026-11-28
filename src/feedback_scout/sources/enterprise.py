@@ -29,11 +29,24 @@ Rules:
 - Only first-hand accounts from the organisation itself (its engineers, data
   leaders, filings or on-the-record interviews). Skip {company}'s own customer
   stories, partner or consultancy marketing, and generic listicles.
-- Only organisations you can show are large from the page itself or a widely
-  known fact (Fortune 500, Global 2000, public company, 10,000+ employees,
-  $1B+ revenue) or that state $500k+/year spend. Put that evidence in "who".
+{size_rule}
 - Use only URLs that appeared in your search results.
 {since_line}"""
+
+LARGE_RULE = """- Only organisations you can show are large from the page itself or a widely
+  known fact (Fortune 500, Global 2000, 10,000+ employees, $1B+ revenue) or
+  that state $500k+/year spend. Put that evidence in "who"."""
+
+SMALLER_RULE = """- Only organisations under 10,000 employees whose size the page itself
+  states (headcount, team size, revenue, funding stage, or their bill). Put
+  that evidence in "who" exactly as stated."""
+
+SMALLER_BLOGS_PROMPT = """Find blog posts, conference talks and detailed write-ups in which startups and
+mid-size companies describe their own experience with {company} AND state their
+size (headcount, data team size, revenue, funding stage) or their {company}
+bill: cost and billing, performance, governance, reliability, migrations to or
+away from it, and workarounds they had to build. Topics of interest: {themes}.
+""" + COMMON_RULES
 
 BLOGS_PROMPT = """Find engineering blog posts and conference talks (e.g. Snowflake Summit,
 Data + AI Summit, re:Invent, QCon, Data Council) in which large, named
@@ -71,14 +84,18 @@ def vendor_hosted(url: str, company: str) -> bool:
 class EnterpriseVoices(WebSearch):
     name = "enterprise"
     label = "Large-company accounts (blogs, talks, news, $1B+ reviewers) via web search"
-    default_enabled = False  # added automatically with --min-scale mid/enterprise
+    default_enabled = False  # added automatically with --min-scale or --split-scale
     searches_per_call = 4
+    by_size = False  # set by --split-scale: searches per theme, plus smaller companies that state their size
 
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
         ok, why = super().status(plan)
         if not ok:
             return ok, why
         n = min(self.max_searches, self.searches_per_call)
+        if self.by_size:
+            k = 3 * len(plan.themes) + 1 if plan else "3 per theme + 1"
+            return True, f"{k} targeted search calls (large and smaller companies), up to {n} searches each (billed by Anthropic)"
         return True, f"3 targeted search calls, up to {n} searches each (billed by Anthropic)"
 
     def collect(self, plan: Plan, since: date | None, limit: int) -> tuple[list[FeedbackItem], SourceReport]:
@@ -88,20 +105,36 @@ class EnterpriseVoices(WebSearch):
             report.status, report.note = "skipped", why
             return [], report
         n = min(self.max_searches, self.searches_per_call)
-        fmt = {
+        base = {
             "company": plan.company,
-            "themes": "; ".join(t.name for t in plan.themes) or plan.scope,
             "limit": min(limit, 15),
             "since_line": f"- Prefer material from {since.isoformat()} or later.\n" if since else "",
         }
-        calls = [
-            ("blogs and talks", BLOGS_PROMPT.format(**fmt), {**WEB_SEARCH_TOOL, "max_uses": n}),
-            ("news and filings", NEWS_PROMPT.format(**fmt), {**WEB_SEARCH_TOOL, "max_uses": n}),
-            ("large-company reviews", REVIEWS_PROMPT.format(**fmt),
-             {**WEB_SEARCH_TOOL, "max_uses": n, "allowed_domains": list(REVIEW_DOMAINS)}),
-        ]
+        all_themes = "; ".join(t.name for t in plan.themes) or plan.scope
+        web = {**WEB_SEARCH_TOOL, "max_uses": n}
+        reviews = {**WEB_SEARCH_TOOL, "max_uses": n, "allowed_domains": list(REVIEW_DOMAINS)}
+
+        def fmt(prompt: str, themes: str, rule: str = LARGE_RULE) -> str:
+            return prompt.format(**base, themes=themes, size_rule=rule)
+
+        calls: list[tuple[str, str, dict]] = []
+        if self.by_size and plan.themes:
+            for t in plan.themes:
+                topic = f"{t.name} ({t.description})" if t.description else t.name
+                calls += [
+                    (f"blogs and talks: {t.name}", fmt(BLOGS_PROMPT, topic), web),
+                    (f"news and filings: {t.name}", fmt(NEWS_PROMPT, topic), web),
+                    (f"smaller companies: {t.name}", fmt(SMALLER_BLOGS_PROMPT, topic, SMALLER_RULE), web),
+                ]
+            calls.append(("large-company reviews", fmt(REVIEWS_PROMPT, all_themes), reviews))
+        else:
+            calls = [
+                ("blogs and talks", fmt(BLOGS_PROMPT, all_themes), web),
+                ("news and filings", fmt(NEWS_PROMPT, all_themes), web),
+                ("large-company reviews", fmt(REVIEWS_PROMPT, all_themes), reviews),
+            ]
         items: list[FeedbackItem] = []
-        counts: list[str] = []
+        counts: dict[str, int] = {}
         dropped = 0
         for kind, prompt, tool in calls:
             try:
@@ -115,18 +148,21 @@ class EnterpriseVoices(WebSearch):
             kept = [i for i in found if not vendor_hosted(i.url, plan.company)]
             dropped += len(found) - len(kept)
             found = kept
-            counts.append(f"{kind} {len(found)}")
+            group, _, theme_name = kind.partition(": ")
+            counts[group] = counts.get(group, 0) + len(found)
             for item in found:
                 label = site_label(item.url)
                 item.source = label if label != "reviewsite" else "enterprise"
-                item.extra["kind"] = kind
+                item.extra["kind"] = group
+                if theme_name:
+                    item.theme_hint = theme_name
                 item.extra["paraphrased_by"] = "claude-web-search (large-company search)"
             items.extend(found)
 
         items = [i for i in items if within(i, since)]
         report.collected = len(items)
         report.status = "error" if report.errors and not items else "ok"
-        detail = "; found: " + ", ".join(counts) if counts else ""
+        detail = "; found: " + ", ".join(f"{k} {v}" for k, v in counts.items()) if counts else ""
         if dropped:
             detail += f"; dropped {dropped} page(s) on {plan.company}'s own site"
         report.note = report.errors[0] if report.status == "error" else why + detail

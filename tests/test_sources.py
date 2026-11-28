@@ -232,3 +232,26 @@ def test_label_rules_reject_vague_and_estimated_size():
     from feedback_scout.llm import LABEL_SYSTEM
 
     assert "a large enterprise" in LABEL_SYSTEM and "own estimate" in LABEL_SYSTEM
+
+
+def test_by_size_mode_searches_per_theme(settings, plan):
+    from feedback_scout.sources.enterprise import EnterpriseVoices
+    from feedback_scout.sources.reviewsites import ReviewSites
+
+    n_themes = len(plan.themes)
+    client = fake_client(*[text_response("[]") for _ in range(3 * n_themes + 1)])
+    src = EnterpriseVoices(settings, llm_client=client, max_searches=5)
+    src.by_size = True
+    _, rep = src.collect(plan, None, 10)
+    assert rep.queries_run == 3 * n_themes + 1
+    prompts = [c["messages"][0]["content"] for c in client.messages.calls]
+    assert sum("in which startups and" in p for p in prompts) == n_themes
+    assert "smaller companies 0" in rep.note
+
+    client = fake_client(*[text_response("[]") for _ in range(1 + 3 * n_themes)])
+    rs = ReviewSites(settings, llm_client=client, max_searches=5)
+    rs.by_size = True
+    _, rep = rs.collect(plan, None, 10)
+    assert rep.queries_run == 1 + 3 * n_themes
+    prompts = [c["messages"][0]["content"] for c in client.messages.calls]
+    assert sum("MID-SIZE and SMALL" in p for p in prompts) == n_themes

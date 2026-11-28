@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--min-scale", default="any", choices=["any", "mid", "enterprise"],
                    help="Also write report-<scale>.md using only customers of at least this stated size "
                         "(enterprise: $1B+ revenue, 10k+ employees, named F500/G2000, or ~$500k+/yr spend)")
+    r.add_argument("--split-scale", action="store_true",
+                   help="Also write report-by-size.md comparing enterprise, mid-size/small and size-not-stated "
+                        "customers, and run extra searches for feedback that states company size")
     r.add_argument("--out", default="runs", help="Folder for run outputs")
 
     rp = sub.add_parser("report", help="Rewrite the report for an existing run folder")
@@ -73,6 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--rank", action="store_true")
     rp.add_argument("--min-scale", default="any", choices=["any", "mid", "enterprise"],
                     help="Only use customers of at least this stated size (writes report-<scale>.md)")
+    rp.add_argument("--split-scale", action="store_true",
+                    help="Write report-by-size.md: enterprise vs mid-size/small vs size not stated")
     rp.add_argument("--relabel", action="store_true",
                     help="Label the saved items again (needed for --min-scale on runs made before scale labels existed)")
     rp.add_argument("--max-items", type=int, default=400, help="Max items to relabel (cost cap)")
@@ -167,6 +172,7 @@ def cmd_run(args) -> int:
         web_searches=args.web_searches,
         rank=args.rank,
         min_scale=args.min_scale,
+        split_scale=args.split_scale,
         out_dir=args.out,
     )
     plan = _make_plan(args, settings)
@@ -189,11 +195,12 @@ def cmd_report(args) -> int:
             labels = relabel(run_dir, plan, items, llm, log)
         except Exception as exc:
             raise RunInterrupted(run_dir, exc, labelled=False) from exc
-    elif args.min_scale != "any" and not any(l.scale != "unknown" for l in labels):
+    elif (args.min_scale != "any" or args.split_scale) and not any(l.scale != "unknown" for l in labels):
         print("This run's labels have no customer-scale information (made before that feature existed). "
               "Add --relabel to label the saved items again; collection is not repeated.", file=sys.stderr)
         return 2
-    opts = RunOptions(sources=[r.name for r in reports], rank=args.rank, min_scale=args.min_scale)
+    opts = RunOptions(sources=[r.name for r in reports], rank=args.rank, min_scale=args.min_scale,
+                      split_scale=args.split_scale)
     print(write_report(run_dir, plan, items, labels, reports, opts, llm, log=log))
     return 0
 
@@ -216,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         extra = ""
         if getattr(args, "min_scale", "any") not in ("", "any"):
             extra += f" --min-scale {args.min_scale}"
+        if getattr(args, "split_scale", False):
+            extra += " --split-scale"
         if getattr(args, "rank", False):
             extra += " --rank"
         resume = f"feedback-scout report {stop.run_dir}{'' if stop.labelled else ' --relabel'}{extra}"

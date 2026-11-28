@@ -106,13 +106,14 @@ feedback-scout run --company "Snowflake" --scope "..." --plan-file plan.json
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--sources` | all except `imports` (and `enterprise`, which `--min-scale` adds) | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,enterprise,imports` |
+| `--sources` | all except `imports` (and `enterprise`, which `--min-scale` and `--split-scale` add) | Comma-separated list: `hackernews,reddit,stackoverflow,github,discourse,web,reviewsites,enterprise,imports` |
 | `--since` | 3 years ago | Only feedback on or after this date |
 | `--per-query` | 25 | Results per query per source |
 | `--max-items` | 400 | Cap on items sent to Claude for labelling (cost control) |
 | `--web-searches` | 5 | Web searches per theme |
 | `--context-file` | none | PDF or text with background, used for planning |
 | `--min-scale` | `any` | `mid` or `enterprise`: also write `report-<scale>.md` from larger customers only (see below) |
+| `--split-scale` | off | Also write `report-by-size.md` comparing enterprise and smaller customers, with extra searches for feedback that states company size (see below) |
 
 ### Focus on large customers
 
@@ -141,6 +142,49 @@ Expect a modest set of items, mostly from Gartner, PeerSpot and named
 companies' blogs. Every `evidence.csv` has `customer_scale` and
 `scale_evidence` columns so you can filter it yourself.
 
+### Compare enterprise and smaller customers
+
+Add `--split-scale` to also get `report-by-size.md` and `evidence-by-size.csv`.
+The report opens with a table of relevant items per theme for three groups,
+with average severity, computed from the labels rather than written by Claude:
+
+- **Enterprise**: as defined above.
+- **Mid-size and small**: `mid` or `small`.
+- **Size not stated**: everything else, shown separately rather than counted as
+  "non-enterprise", because it is mostly developers on GitHub and Hacker News
+  whose company size is unknown.
+
+Each theme then has separate sections for enterprise customers, mid-size and
+small customers and size not stated, plus where the groups differ. Items with a
+stated size are always kept ahead of the size-not-stated ones, so they aren't
+crowded out.
+
+Because so little public feedback states company size, `--split-scale` also
+runs extra searches:
+
+- **Review sites:** per theme, one search for reviews from large organisations
+  and one for mid-size and small ones (Gartner revenue bands, G2 segments,
+  PeerSpot/TrustRadius/Capterra employee counts).
+- **Large-company source:** per theme, engineering blogs and talks, news and
+  filings, and write-ups from startups and mid-size companies that state their
+  headcount, revenue or bill.
+
+With six themes that is about 40 extra search calls of up to 4–5 searches
+each, roughly 200 web searches (about $2 at $10 per 1,000) plus the tokens to
+read the results and label more items. For a well-covered run use a higher
+`--max-items`, for example:
+
+```bash
+feedback-scout run --company "Snowflake" --scope "customer pain points" \
+  --since 2025-01-01 --split-scale --rank --max-items 1000
+```
+
+To split an existing run's report without collecting again:
+
+```bash
+feedback-scout report runs/<run-folder> --split-scale
+```
+
 For a run made before scale labels existed, relabel the saved items (no new
 collection, only labelling cost):
 
@@ -161,6 +205,7 @@ Each run writes a folder under `runs/`:
 | File | Contents |
 | --- | --- |
 | `report.md` | The cited report, with a coverage table showing what each source returned |
+| `report-by-size.md`, `report-<scale>.md` | Written with `--split-scale` or `--min-scale` |
 | `evidence.csv` | Every relevant item: theme, source, date, severity, one-line pain, URL |
 | `plan.json` | The themes and queries used (reusable with `--plan-file`) |
 | `items.jsonl`, `labels.jsonl`, `coverage.json` | Raw collected items and labels |

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from .config import Settings
-from .models import FeedbackItem, Label, Plan, Theme
+from .models import SEGMENT_NAMES, FeedbackItem, Label, Plan, Theme, segment
 from .text import truncate
 
 PLAN_TOOL = {
@@ -132,6 +132,34 @@ You are given labelled items, each with a number like [12]. Rules:
 - Write in plain, specific language. No filler, no marketing tone.
 - Output GitHub-flavoured Markdown only. Do not add a Sources list; it is
   appended automatically."""
+
+
+SPLIT_STRUCTURE = """Write this report split by customer size. Each item has a segment:
+"Enterprise", "Mid-size and small" or "Size not stated". Use ONLY that field for
+size; never guess a segment from tone or topic. When a segment has only one or two
+items on a point, say so and don't generalise from them.
+Structure:
+1. Summary: 4-6 bullets. Lead with what enterprise customers say, then mid-size and
+   small customers, then how the two differ. Mention what the size-not-stated items
+   (mostly developers on GitHub and Hacker News) add only where it matters.
+2. One section per theme (in the order given), each with these sub-headings:
+   - **Enterprise customers**: main pain points, ordered by how often and how
+     severely they come up, with citations; what they wish existed.
+   - **Mid-size and small customers**: the same.
+   - **Size not stated**: 2-4 bullets on the main points, with citations.
+   - **Where they differ**: 1-3 bullets comparing the groups, or say the evidence
+     is too thin to compare.
+   - **Positive feedback**, if any, noting which group said it.
+   - **Evidence gaps**: including which group is missing or thin.
+3. Differences across themes: what matters more to enterprise customers vs smaller
+   ones, and where they agree.
+"""
+
+SPLIT_RANK = """4. Ranking: a table with one row per theme and columns: enterprise pain (high /
+   medium / low / not enough evidence), mid-size and small pain (same scale), and a
+   one-line takeaway. Then rank the themes for enterprise customers and, separately,
+   for smaller customers, with one line of reasoning each.
+"""
 
 
 def _json_object(text: str) -> dict | None:
@@ -335,11 +363,15 @@ class LLM:
 
     # --- step 3: report -------------------------------------------------------
 
-    def write_report(self, plan: Plan, numbered: list[tuple[int, FeedbackItem, Label]], coverage_md: str, rank: bool) -> str:
+    def write_report(self, plan: Plan, numbered: list[tuple[int, FeedbackItem, Label]], coverage_md: str, rank: bool,
+                     segments_md: str = "") -> str:
+        """Write the report body. With segments_md, write it split by customer size."""
+        split = bool(segments_md)
         lines = []
         for n, it, lab in numbered:
+            seg = f"segment={SEGMENT_NAMES[segment(lab)]} | " if split else ""
             lines.append(
-                f"[{n}] theme={lab.theme} | source={it.source} | date={it.created_at or 'unknown'} | "
+                f"[{n}] {seg}theme={lab.theme} | source={it.source} | date={it.created_at or 'unknown'} | "
                 f"about_company={lab.about_company} | severity={lab.severity} | sentiment={lab.sentiment} | "
                 f"customer_scale={lab.scale}{(' (' + lab.scale_evidence + ')') if lab.scale_evidence else ''}\n"
                 f"    pain: {lab.pain}\n    text: {truncate(it.text, 700)}"
@@ -354,7 +386,11 @@ class LLM:
             "sentence ('When..., I want to..., so I can...'); and evidence gaps.\n"
             "3. Patterns across themes and notable disagreements between sources.\n"
         )
-        if rank:
+        if split:
+            structure = SPLIT_STRUCTURE
+        if rank and split:
+            structure += SPLIT_RANK
+        elif rank:
             structure += (
                 "4. Comparison: a table with one row per theme: strength of evidence, severity, "
                 "share about the company itself vs the category, and a one-line takeaway. "
@@ -363,7 +399,9 @@ class LLM:
         content = (
             f"Company: {plan.company}\nScope: {plan.scope}\nAudience: {plan.audience}\n"
             f"Analyst notes: {plan.notes}\nThemes:\n{themes}\n\n"
-            f"Source coverage for this run:\n{coverage_md}\n\n{structure}\n"
+            f"Source coverage for this run:\n{coverage_md}\n\n"
+            + (f"Relevant items by customer size (computed; already shown above your text, don't repeat it):\n{segments_md}\n\n" if split else "")
+            + f"{structure}\n"
             f"Items:\n" + "\n".join(lines)
         )
         resp = self.client.messages.create(

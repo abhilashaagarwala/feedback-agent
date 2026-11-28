@@ -11,7 +11,7 @@ from typing import Callable
 from .config import Settings
 from .llm import LLM
 from .models import FeedbackItem, Label, Plan, SourceReport
-from .report import assemble, coverage_markdown, number_relevant, write_evidence_csv
+from .report import assemble, coverage_markdown, number_relevant, number_relevant_split, segment_table, write_evidence_csv
 from .sources import REGISTRY
 from .sources.imports import Imports
 from .sources.web import WebSearch
@@ -29,6 +29,7 @@ class RunOptions:
     web_searches: int = 5
     rank: bool = False
     min_scale: str = "any"
+    split_scale: bool = False
     out_dir: str = "runs"
     extra: dict = field(default_factory=dict)
 
@@ -38,7 +39,10 @@ def make_source(name: str, settings: Settings, opts: RunOptions, llm: LLM | None
     if cls is Imports:
         return Imports(settings, folder=opts.imports_dir)
     if issubclass(cls, WebSearch):
-        return cls(settings, llm_client=llm.client if llm else None, max_searches=opts.web_searches)
+        src = cls(settings, llm_client=llm.client if llm else None, max_searches=opts.web_searches)
+        if opts.split_scale and hasattr(src, "by_size"):
+            src.by_size = True  # extra searches for customers of each stated size
+        return src
     return cls(settings)
 
 
@@ -102,10 +106,10 @@ def run(
     log: Log = print,
 ) -> Path:
     llm = llm or LLM(settings)
-    if opts.min_scale not in ("", "any") and "enterprise" not in opts.sources:
+    if (opts.min_scale not in ("", "any") or opts.split_scale) and "enterprise" not in opts.sources:
         # Most public posts don't state company size; add the large-company search.
         opts = replace(opts, sources=[*opts.sources, "enterprise"])
-        log("Adding the large-company source because --min-scale is set.")
+        log(f"Adding the large-company source because {'--split-scale' if opts.split_scale else '--min-scale'} is set.")
     run_dir = new_run_dir(opts.out_dir, company)
 
     if plan is None:
@@ -127,11 +131,14 @@ def run(
         raise RunInterrupted(run_dir, exc, labelled=False) from exc
 
     try:
-        if opts.min_scale in ("", "any"):
-            return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
-        # Filtered run: write the full report too, so nothing is lost.
-        write_report(run_dir, plan, selected, labels, reports, replace(opts, min_scale="any"), llm, log)
-        return write_report(run_dir, plan, selected, labels, reports, opts, llm, log)
+        # Always write the full report; add the split and/or filtered versions if asked.
+        base = replace(opts, min_scale="any", split_scale=False)
+        last = write_report(run_dir, plan, selected, labels, reports, base, llm, log)
+        if opts.split_scale:
+            last = write_report(run_dir, plan, selected, labels, reports, replace(base, split_scale=True), llm, log)
+        if opts.min_scale not in ("", "any"):
+            last = write_report(run_dir, plan, selected, labels, reports, replace(base, min_scale=opts.min_scale), llm, log)
+        return last
     except Exception as exc:
         raise RunInterrupted(run_dir, exc, labelled=True) from exc
 
@@ -180,8 +187,14 @@ def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log:
 
 
 def write_report(run_dir: Path, plan: Plan, items, labels, reports, opts: RunOptions, llm: LLM, log: Log = print) -> Path:
-    numbered = number_relevant(items, labels, plan, min_scale=opts.min_scale)
-    suffix = "" if opts.min_scale in ("", "any") else f"-{opts.min_scale}"
+    segments_md = ""
+    if opts.split_scale:
+        numbered = number_relevant_split(items, labels, plan)
+        segments_md = segment_table(items, labels, plan)
+        suffix = "-by-size"
+    else:
+        numbered = number_relevant(items, labels, plan, min_scale=opts.min_scale)
+        suffix = "" if opts.min_scale in ("", "any") else f"-{opts.min_scale}"
     relevant_by_source: dict[str, int] = {}
     for _, it, _ in numbered:
         key = it.extra.get("collector", it.source)
@@ -196,9 +209,9 @@ def write_report(run_dir: Path, plan: Plan, items, labels, reports, opts: RunOpt
         )
     else:
         log(f"Writing report from {len(numbered)} relevant item(s)…")
-        body = llm.write_report(plan, numbered, cov, opts.rank)
+        body = llm.write_report(plan, numbered, cov, opts.rank, segments_md)
     report_path = run_dir / f"report{suffix}.md"
-    report_path.write_text(assemble(plan, body, cov, numbered, opts.since, opts.min_scale), encoding="utf-8")
+    report_path.write_text(assemble(plan, body, cov, numbered, opts.since, opts.min_scale, segments_md), encoding="utf-8")
     write_evidence_csv(run_dir / f"evidence{suffix}.csv", numbered)
     log(f"Done: {report_path}")
     return report_path

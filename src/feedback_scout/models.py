@@ -107,6 +107,23 @@ def meets_scale(label: "Label", min_scale: str) -> bool:
     return rank.get(label.scale, 0) >= rank.get(min_scale, 0)
 
 
+SEGMENTS = ("enterprise", "smaller", "unstated")
+SEGMENT_NAMES = {
+    "enterprise": "Enterprise",
+    "smaller": "Mid-size and small",
+    "unstated": "Size not stated",
+}
+
+
+def segment(label: "Label") -> str:
+    """Group a label's customer scale for the split report."""
+    if label.scale == "enterprise":
+        return "enterprise"
+    if label.scale in ("mid", "small"):
+        return "smaller"
+    return "unstated"
+
+
 @dataclass
 class SourceReport:
     """Coverage bookkeeping for one source in one run."""

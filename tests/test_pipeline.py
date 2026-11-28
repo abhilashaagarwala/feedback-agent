@@ -278,3 +278,38 @@ def test_cli_prints_resume_command_when_credit_runs_out(tmp_path, monkeypatch, c
     assert code == 1
     assert "credit balance is too low" in err and "platform.claude.com/settings/billing" in err
     assert "--relabel --min-scale enterprise" in err
+
+
+def test_split_report_groups_by_size(tmp_path, settings, plan):
+    from feedback_scout.models import FeedbackItem, Label, SourceReport
+    from feedback_scout.pipeline import RunOptions, write_report
+    from feedback_scout.report import number_relevant_split, segment_table
+
+    theme = plan.themes[0].name
+    big = FeedbackItem(source="gartner", url="g1", text="costs", created_at="2025-05-01")
+    small = FeedbackItem(source="g2", url="g2", text="setup", created_at="2025-05-02")
+    unk = [FeedbackItem(source="github", url=f"gh{i}", text="bug", created_at="2025-05-03") for i in range(30)]
+    labels = [
+        Label(id=big.id, relevant=True, theme=theme, severity=1, scale="enterprise", scale_evidence="10B+ USD"),
+        Label(id=small.id, relevant=True, theme=theme, severity=2, scale="small", scale_evidence="Small-Business"),
+        *[Label(id=u.id, relevant=True, theme=theme, severity=3) for u in unk],
+    ]
+    items = [*unk, small, big]
+    numbered = number_relevant_split(items, labels, plan)
+    assert [it.url for _, it, _ in numbered[:2]] == ["g1", "g2"]  # sized items first despite lower severity
+    assert len(numbered) == 2 + 25  # size-not-stated capped per theme
+    table = segment_table(items, labels, plan)
+    assert f"| {theme} | 1 (avg severity 1.0) | 1 (avg severity 2.0) | 30 (avg severity 3.0) |" in table
+
+    client = fake_client(text_response("## Summary\n\n- enterprise [1] vs smaller [2]"))
+    from feedback_scout.llm import LLM
+    run_dir = tmp_path / "r"
+    run_dir.mkdir()
+    path = write_report(run_dir, plan, items, labels, [SourceReport(name="github")],
+                        RunOptions(sources=["github"], split_scale=True), LLM(settings, client=client), log=lambda m: None)
+    assert path.name == "report-by-size.md"
+    text = path.read_text()
+    assert "## Feedback by customer size" in text and "Mid-size and small" in text
+    sent = client.messages.calls[0]["messages"][0]["content"]
+    assert "segment=Enterprise" in sent and "**Enterprise customers**" in sent
+    assert "Mid-size and small" in (run_dir / "evidence-by-size.csv").read_text()
