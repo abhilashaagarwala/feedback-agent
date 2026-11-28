@@ -108,6 +108,21 @@ You are given labelled items, each with a number like [12]. Rules:
   appended automatically."""
 
 
+def _json_object(text: str) -> dict | None:
+    """Pull the first JSON object out of a text reply (handles ```json fences)."""
+    if not text:
+        return None
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        value = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 class LLM:
     def __init__(self, settings: Settings, client=None):
         self.settings = settings
@@ -123,18 +138,34 @@ class LLM:
     # --- helpers --------------------------------------------------------------
 
     def _forced_tool(self, system: str, content, tool: dict, max_tokens: int = 8000) -> dict:
-        resp = self.client.messages.create(
-            model=self.model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": content}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
+        """Get structured output by asking the model to call `tool`.
+
+        Uses tool_choice "auto" (some models reject forced tool choice) plus an
+        explicit instruction, and falls back to parsing a JSON object from the
+        text reply. Retries once if neither is present.
+        """
+        instruction = (
+            f"\n\nRespond ONLY by calling the `{tool['name']}` tool exactly once with the complete result. "
+            "Do not reply with prose."
         )
-        for block in resp.content:
-            if getattr(block, "type", "") == "tool_use":
-                return dict(block.input)
-        raise RuntimeError(f"model did not call {tool['name']}")
+        last_text = ""
+        for _ in range(2):
+            resp = self.client.messages.create(
+                model=self.model,
+                max_tokens=max_tokens,
+                system=system + instruction,
+                messages=[{"role": "user", "content": content}],
+                tools=[tool],
+                tool_choice={"type": "auto"},
+            )
+            for block in resp.content:
+                if getattr(block, "type", "") == "tool_use" and getattr(block, "name", tool["name"]) == tool["name"]:
+                    return dict(block.input)
+            last_text = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
+            parsed = _json_object(last_text)
+            if parsed is not None:
+                return parsed
+        raise RuntimeError(f"model did not call {tool['name']}; reply began: {last_text[:200]!r}")
 
     @staticmethod
     def context_blocks(path: str | Path | None) -> list[dict]:

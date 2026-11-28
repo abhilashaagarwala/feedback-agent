@@ -82,3 +82,29 @@ def test_cli_parses_run_args():
         "--sources", "hackernews,reddit", "--subreddit", "snowflake", "--rank",
     ])
     assert args.option == ["A", "B"] and args.rank and args.sources == "hackernews,reddit"
+
+
+def test_structured_output_uses_auto_tool_choice(settings):
+    client = fake_client(tool_response("record_plan", {
+        "themes": [{"name": "Cost", "description": "", "queries": ["snowflake cost"]}],
+        "subreddits": [], "github_orgs": [], "github_repos": [], "audience": "", "notes": "",
+    }))
+    LLM(settings, client=client).plan("Snowflake", "scope")
+    assert client.messages.calls[0]["tool_choice"] == {"type": "auto"}
+
+
+def test_structured_output_falls_back_to_json_text(settings):
+    reply = 'Here it is:\n```json\n{"themes": [{"name": "Cost", "description": "", "queries": ["q"]}], ' \
+            '"subreddits": [], "github_orgs": [], "github_repos": [], "audience": "", "notes": ""}\n```'
+    client = fake_client(text_response(reply))
+    plan = LLM(settings, client=client).plan("Snowflake", "scope")
+    assert [t.name for t in plan.themes] == ["Cost"]
+
+
+def test_structured_output_retries_then_fails(settings):
+    import pytest
+
+    client = fake_client(text_response("no json here"), text_response("still none"))
+    with pytest.raises(RuntimeError, match="did not call"):
+        LLM(settings, client=client).plan("Snowflake", "scope")
+    assert len(client.messages.calls) == 2
