@@ -180,3 +180,27 @@ def test_labeller_sees_reviewer_details(settings, plan):
     system = client.messages.calls[0]["system"]
     assert "10B-30B USD" in sent and '"who"' in sent
     assert "$50k/month = $600k/year" in system and "10,001+ is enterprise" in system
+
+
+def test_label_handles_stringly_typed_output(settings, plan):
+    import json as _json
+
+    a, b, c = _item("hn", "u1"), _item("hn", "u2"), _item("hn", "u3")
+    as_strings = [_json.dumps({"id": a.id, "relevant": "true", "theme": "Query cost", "about_company": "yes",
+                               "pain": "p", "severity": "2", "sentiment": "negative", "scale": "huge", "scale_evidence": ""})]
+    whole_string = _json.dumps([{"id": b.id, "relevant": True, "theme": "Query cost", "about_company": "yes",
+                                 "pain": "p", "severity": 1, "sentiment": "negative", "scale": "mid", "scale_evidence": "x"}])
+    client = fake_client(
+        tool_response("record_labels", {"labels": as_strings}),
+        tool_response("record_labels", {"labels": whole_string}),
+        tool_response("record_labels", {"labels": ["not json", 42]}),
+        tool_response("record_labels", {"labels": []}),
+    )
+    llm = LLM(settings, client=client)
+    la = llm.label(plan, [a])[0]
+    lb = llm.label(plan, [b])[0]
+    lc = llm.label(plan, [c])[0]  # garbage, then empty retry: falls back to not relevant, no crash
+    assert la.relevant is True and la.severity == 2 and la.scale == "unknown"
+    assert lb.relevant is True and lb.scale == "mid"
+    assert lc.relevant is False
+    assert len(client.messages.calls) == 4

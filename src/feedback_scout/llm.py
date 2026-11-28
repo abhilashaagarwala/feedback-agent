@@ -144,6 +144,50 @@ def _json_object(text: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def _label_dicts(data) -> list[dict]:
+    """Normalise the labels the model returned.
+
+    Models sometimes send `labels` as a JSON string, or as a list of JSON
+    strings, instead of a list of objects. Anything unreadable is dropped.
+    """
+    labels = data.get("labels", []) if isinstance(data, dict) else data
+    if isinstance(labels, str):
+        try:
+            labels = json.loads(labels)
+        except json.JSONDecodeError:
+            parsed = _json_object(labels)
+            labels = parsed.get("labels", []) if parsed else []
+    if isinstance(labels, dict):
+        labels = labels.get("labels", [labels])
+    out = []
+    for raw in labels if isinstance(labels, list) else []:
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(raw, dict):
+            out.append(raw)
+    return out
+
+
+def _to_label(raw: dict) -> Label:
+    """Build a Label, coercing loosely typed fields."""
+    fields = {k: raw[k] for k in Label.__dataclass_fields__ if k in raw}
+    rel = fields.get("relevant", False)
+    fields["relevant"] = rel if isinstance(rel, bool) else str(rel).strip().lower() in ("true", "yes", "1")
+    try:
+        fields["severity"] = int(fields.get("severity", 0))
+    except (TypeError, ValueError):
+        fields["severity"] = 0
+    if fields.get("scale") not in ("enterprise", "mid", "small", "unknown"):
+        fields["scale"] = "unknown"
+    for key in ("theme", "about_company", "pain", "sentiment", "scale_evidence"):
+        if key in fields and not isinstance(fields[key], str):
+            fields[key] = str(fields[key])
+    return Label(**fields)
+
+
 class LLM:
     def __init__(self, settings: Settings, client=None):
         self.settings = settings
@@ -263,12 +307,18 @@ class LLM:
                 f"Company: {plan.company}\nScope: {plan.scope}\nThemes:\n{theme_list}\n\n"
                 f"Items:\n{json.dumps(payload, ensure_ascii=False)}"
             )
-            data = self._forced_tool(system, content, LABEL_TOOL)
             wanted = {it.id for it in batch}
-            got = {}
-            for raw in data.get("labels", []):
-                if raw.get("id") in wanted:
-                    got[raw["id"]] = Label(**{k: raw[k] for k in Label.__dataclass_fields__ if k in raw})
+            got: dict[str, Label] = {}
+            for _attempt in range(2):  # retry a batch once if nothing usable came back
+                try:
+                    data = self._forced_tool(system, content, LABEL_TOOL)
+                except RuntimeError:
+                    continue
+                for raw in _label_dicts(data):
+                    if raw.get("id") in wanted:
+                        got[raw["id"]] = _to_label(raw)
+                if got:
+                    break
             for it in batch:  # anything the model skipped counts as not relevant
                 labels.append(got.get(it.id, Label(id=it.id, relevant=False)))
             if progress:
