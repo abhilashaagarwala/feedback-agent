@@ -80,6 +80,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Write report-by-size.md: enterprise vs mid-size/small vs size not stated")
     rp.add_argument("--relabel", action="store_true",
                     help="Label the saved items again (needed for --min-scale on runs made before scale labels existed)")
+    rp.add_argument("--relabel-missing", action="store_true",
+                    help="Label only the items Claude skipped earlier; keep all other labels")
     rp.add_argument("--max-items", type=int, default=400, help="Max items to relabel (cost cap)")
     rp.add_argument("--model")
     rp.add_argument("--env-file")
@@ -189,7 +191,14 @@ def cmd_report(args) -> int:
     plan, items, labels, reports = load_run(run_dir)
     log = lambda m: print(m, file=sys.stderr)  # noqa: E731
     llm = LLM(settings)
-    if args.relabel:
+    if args.relabel_missing:
+        labelled_ids = {l.id for l in labels}
+        items = [it for it in items if it.id in labelled_ids]  # same selection as the original run
+        try:
+            labels = relabel(run_dir, plan, items, llm, log, only_missing=True)
+        except Exception as exc:
+            raise RunInterrupted(run_dir, exc, labelled=False) from exc
+    elif args.relabel:
         items = round_robin(items, args.max_items)
         try:
             labels = relabel(run_dir, plan, items, llm, log)
@@ -227,7 +236,8 @@ def main(argv: list[str] | None = None) -> int:
             extra += " --split-scale"
         if getattr(args, "rank", False):
             extra += " --rank"
-        resume = f"feedback-scout report {stop.run_dir}{'' if stop.labelled else ' --relabel'}{extra}"
+        flag = "" if stop.labelled else (" --relabel-missing" if getattr(args, "relabel_missing", False) else " --relabel")
+        resume = f"feedback-scout report {stop.run_dir}{flag}{extra}"
         print(f"\nStopped: {msg}", file=sys.stderr)
         if "credit balance" in msg.lower():
             print("Add credits at https://platform.claude.com/settings/billing", file=sys.stderr)

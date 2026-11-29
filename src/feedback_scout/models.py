@@ -94,6 +94,17 @@ class Label:
     sentiment: str = "neutral"
     scale: str = "unknown"  # enterprise | mid | small | unknown (customer size, only as stated)
     scale_evidence: str = ""
+    labelled: bool = True  # False if Claude never returned a label for this item
+
+
+def looks_unlabelled(label: "Label") -> bool:
+    """True for placeholder labels: marked unlabelled, or (in runs made before
+    that flag existed) the all-default label used when Claude skipped an item."""
+    if not label.labelled:
+        return True
+    return (not label.relevant and label.theme == "other" and label.about_company == "unclear"
+            and not label.pain and label.sentiment == "neutral" and label.severity == 0
+            and label.scale == "unknown" and not label.scale_evidence)
 
 
 SCALES = ("enterprise", "mid", "small", "unknown")

@@ -176,7 +176,7 @@ def test_load_run_tolerates_old_labels(tmp_path, plan):
 def test_labeller_sees_reviewer_details(settings, plan):
     item = FeedbackItem(source="gartner", url="https://gartner.example/r", text="Costs are hard to predict.",
                         author="Gartner: Data and Analytics Manager, Insurance, 10B-30B USD")
-    client = fake_client(tool_response("record_labels", {"labels": []}), tool_response("record_labels", {"labels": []}))
+    client = fake_client(*[tool_response("record_labels", {"labels": []}) for _ in range(3)])
     LLM(settings, client=client).label(plan, [item])
     sent = client.messages.calls[0]["messages"][0]["content"]
     system = client.messages.calls[0]["system"]
@@ -197,6 +197,7 @@ def test_label_handles_stringly_typed_output(settings, plan):
         tool_response("record_labels", {"labels": whole_string}),
         tool_response("record_labels", {"labels": ["not json", 42]}),
         tool_response("record_labels", {"labels": []}),
+        tool_response("record_labels", {"labels": []}),
     )
     llm = LLM(settings, client=client)
     la = llm.label(plan, [a])[0]
@@ -204,8 +205,8 @@ def test_label_handles_stringly_typed_output(settings, plan):
     lc = llm.label(plan, [c])[0]  # garbage, then empty retry: falls back to not relevant, no crash
     assert la.relevant is True and la.severity == 2 and la.scale == "unknown"
     assert lb.relevant is True and lb.scale == "mid"
-    assert lc.relevant is False
-    assert len(client.messages.calls) == 4
+    assert lc.relevant is False and lc.labelled is False
+    assert len(client.messages.calls) == 5
 
 
 def test_min_scale_adds_enterprise_source(tmp_path, settings, plan):
@@ -313,3 +314,35 @@ def test_split_report_groups_by_size(tmp_path, settings, plan):
     sent = client.messages.calls[0]["messages"][0]["content"]
     assert "segment=Enterprise" in sent and "**Enterprise customers**" in sent
     assert "Mid-size and small" in (run_dir / "evidence-by-size.csv").read_text()
+
+
+def test_label_resends_only_missing_items(settings, plan):
+    from feedback_scout.llm import LLM
+    from feedback_scout.models import FeedbackItem
+
+    items = [FeedbackItem(source="hackernews", url=f"u{i}", text=f"t{i}") for i in range(3)]
+    first = tool_response("record_labels", {"labels": [{"id": items[0].id, "relevant": True, "theme": "x", "pain": "p"}]})
+    second = tool_response("record_labels", {"labels": [{"id": items[1].id, "relevant": True, "pain": "q"},
+                                                      {"id": items[2].id, "relevant": False, "pain": ""}]})
+    client = fake_client(first, second)
+    labels = LLM(settings, client=client).label(plan, items)
+    assert [l.relevant for l in labels] == [True, True, False] and all(l.labelled for l in labels)
+    resent = client.messages.calls[1]["messages"][0]["content"]
+    assert items[0].id not in resent and items[1].id in resent and items[2].id in resent
+
+
+def test_relabel_missing_keeps_existing_labels(tmp_path, settings, plan):
+    import json as _json
+    from dataclasses import asdict
+    from feedback_scout.llm import LLM
+    from feedback_scout.models import FeedbackItem, Label
+    from feedback_scout.pipeline import relabel
+
+    items = [FeedbackItem(source="hackernews", url=f"u{i}", text=f"t{i}") for i in range(2)]
+    good = Label(id=items[0].id, relevant=True, theme="x", pain="p")
+    blank = Label(id=items[1].id, relevant=False)  # old-style placeholder
+    (tmp_path / "labels.jsonl").write_text("\n".join(_json.dumps(asdict(l)) for l in (good, blank)))
+    client = fake_client(tool_response("record_labels", {"labels": [{"id": items[1].id, "relevant": True, "pain": "new"}]}))
+    labels = relabel(tmp_path, plan, items, LLM(settings, client=client), log=lambda m: None, only_missing=True)
+    assert [l.pain for l in labels] == ["p", "new"]
+    assert len(client.messages.calls) == 1 and items[0].id not in client.messages.calls[0]["messages"][0]["content"]

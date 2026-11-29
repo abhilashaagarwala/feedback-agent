@@ -10,7 +10,7 @@ from typing import Callable
 
 from .config import Settings
 from .llm import LLM
-from .models import FeedbackItem, Label, Plan, SourceReport
+from .models import FeedbackItem, Label, Plan, SourceReport, looks_unlabelled
 from .report import assemble, coverage_markdown, number_relevant, number_relevant_split, segment_table, write_evidence_csv
 from .sources import REGISTRY
 from .sources.imports import Imports
@@ -153,18 +153,24 @@ class RunInterrupted(Exception):
         self.labelled = labelled  # True if labels.jsonl is complete
 
 
-def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log: Log = print) -> list[Label]:
+def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log: Log = print,
+            only_missing: bool = False) -> list[Label]:
     """Label items with Claude and save labels.jsonl in the run folder.
 
     Progress is saved after every batch in labels.partial.jsonl. If a previous
     attempt stopped part-way, items it already labelled are not sent again.
+    With only_missing, existing labels in labels.jsonl are kept and only items
+    Claude never labelled are sent.
     """
     partial = run_dir / "labels.partial.jsonl"
     fields = set(Label.__dataclass_fields__)
     done = {}
-    for d in _read_jsonl(partial):
-        lab = Label(**{k: v for k, v in d.items() if k in fields})
-        done[lab.id] = lab
+    sources = [partial] + ([run_dir / "labels.jsonl"] if only_missing else [])
+    for path in sources:
+        for d in _read_jsonl(path):
+            lab = Label(**{k: v for k, v in d.items() if k in fields})
+            if not looks_unlabelled(lab):
+                done.setdefault(lab.id, lab)
     todo = [it for it in items if it.id not in done]
     if done:
         log(f"Resuming: {len(done)} item(s) already labelled, {len(todo)} to go.")
@@ -180,9 +186,13 @@ def relabel(run_dir: Path, plan: Plan, items: list[FeedbackItem], llm: LLM, log:
 
     if todo:
         llm.label(plan, todo, progress=lambda d, t: log(f"  {d}/{t}"), on_batch=save)
-    labels = [done.get(it.id, Label(id=it.id, relevant=False)) for it in items]
+    labels = [done.get(it.id, Label(id=it.id, relevant=False, labelled=False)) for it in items]
     _write_jsonl(run_dir / "labels.jsonl", [asdict(l) for l in labels])
     partial.unlink(missing_ok=True)
+    missing = sum(not l.labelled for l in labels)
+    if missing:
+        log(f"{missing} item(s) came back without a label after 3 tries. Retry just those with:\n"
+            f"  feedback-scout report {run_dir} --relabel-missing")
     return labels
 
 

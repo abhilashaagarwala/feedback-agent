@@ -326,40 +326,46 @@ class LLM:
         labels: list[Label] = []
         for start in range(0, len(items), batch_size):
             batch = items[start : start + batch_size]
-            payload = [
-                {
-                    "id": it.id,
-                    "source": it.source,
-                    "date": it.created_at,
-                    "title": truncate(it.title, 200),
-                    "who": truncate(it.author, 300),
-                    "text": truncate(it.text, 1500),
-                }
-                for it in batch
-            ]
-            content = (
-                f"Company: {plan.company}\nScope: {plan.scope}\nThemes:\n{theme_list}\n\n"
-                f"Items:\n{json.dumps(payload, ensure_ascii=False)}"
-            )
-            wanted = {it.id for it in batch}
             got: dict[str, Label] = {}
-            for _attempt in range(2):  # retry a batch once if nothing usable came back
+            pending = list(batch)
+            for _attempt in range(3):
+                # Claude sometimes labels only part of a batch: resend just the missing items.
+                wanted = {it.id for it in pending}
                 try:
-                    data = self._forced_tool(system, content, LABEL_TOOL)
+                    data = self._forced_tool(system, self._label_content(plan, theme_list, pending), LABEL_TOOL)
                 except RuntimeError:
-                    continue
+                    data = {}
                 for raw in _label_dicts(data):
                     if raw.get("id") in wanted:
                         got[raw["id"]] = _to_label(raw)
-                if got:
+                pending = [it for it in pending if it.id not in got]
+                if not pending:
                     break
-            batch_labels = [got.get(it.id, Label(id=it.id, relevant=False)) for it in batch]  # skipped = not relevant
+            batch_labels = [got.get(it.id, Label(id=it.id, relevant=False, labelled=False)) for it in batch]
             labels.extend(batch_labels)
             if on_batch:
                 on_batch(batch_labels)
             if progress:
                 progress(min(start + batch_size, len(items)), len(items))
         return labels
+
+    @staticmethod
+    def _label_content(plan: Plan, theme_list: str, items: list[FeedbackItem]) -> str:
+        payload = [
+            {
+                "id": it.id,
+                "source": it.source,
+                "date": it.created_at,
+                "title": truncate(it.title, 200),
+                "who": truncate(it.author, 300),
+                "text": truncate(it.text, 1500),
+            }
+            for it in items
+        ]
+        return (
+            f"Company: {plan.company}\nScope: {plan.scope}\nThemes:\n{theme_list}\n\n"
+            f"Items:\n{json.dumps(payload, ensure_ascii=False)}"
+        )
 
     # --- step 3: report -------------------------------------------------------
 

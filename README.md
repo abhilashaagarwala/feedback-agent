@@ -230,6 +230,17 @@ feedback-scout report runs/20261128-150334-snowflake --relabel --min-scale enter
 Items that were already labelled are not sent again, and nothing is
 collected again.
 
+### If some items weren't labelled
+
+Claude occasionally returns labels for only part of a batch. feedback-scout now
+resends just the missing items, up to 3 tries, and tells you if any are still
+unlabelled. To retry those later, or to fix a run made before this existed,
+without relabelling everything:
+
+```bash
+feedback-scout report runs/<run-folder> --relabel-missing --split-scale
+```
+
 ## Advanced: your own files (`imports`)
 
 Off by default. Use it when you have feedback in files that no API reaches,
