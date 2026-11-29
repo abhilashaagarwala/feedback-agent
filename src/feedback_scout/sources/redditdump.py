@@ -10,8 +10,12 @@ labelling:
 - dropped if deleted/removed, empty, very short, or outside --since;
 - kept if they mention the company, are in a subreddit named after it
   (e.g. r/snowflake), or are comments on a post that was kept;
+- dropped if posted by the company's own staff: a flair naming the company
+  (e.g. "Databricks", "Databricks MVP"), an emoji-only flair in the company's
+  own subreddit (r/snowflake uses ❄️ for employees), or "I work for/at <company>";
 - ranked by how many theme keywords they match, then by Reddit score, and
-  capped at MAX_ITEMS so labelling cost stays bounded.
+  capped at MAX_ITEMS, shared evenly across subreddits, so labelling cost stays
+  bounded and one big subreddit doesn't crowd out the rest.
 
 Posts and comments that archives restored after deletion (flagged in "_meta":
 was_deleted_later / was_initially_deleted / removal_type) are kept, and marked
@@ -32,7 +36,7 @@ from typing import Iterator
 
 from ..models import FeedbackItem, Plan
 
-MAX_ITEMS = 600
+MAX_ITEMS = 800
 MIN_COMMENT_CHARS = 60
 REMOVED = {"[deleted]", "[removed]", "[ Removed by Reddit ]", ""}
 STOPWORDS = {
@@ -147,7 +151,14 @@ class RedditDumpReader:
         self.company_re = re.compile(rf"(?<![A-Za-z0-9]){name}(?![A-Za-z0-9])", re.IGNORECASE)
         self.company_slug = re.sub(r"[^a-z0-9]", "", plan.company.lower())
         self.keywords = _keywords(plan)
-        self.stats = {"read": 0, "kept": 0}
+        self.stats = {"read": 0, "kept": 0, "staff": 0}
+        # "I work for X", "I'm working at X", "I'm a solutions engineer at X" (not "I'm at X Summit").
+        self.staff_re = re.compile(
+            rf"\bI\s*(?:'m|am)?\s*(?:work|working|worked)\s+(?:at|for)\s+{name}\b(?!\s+(?:summit|build|events?)\b)|"
+            rf"\bI\s*(?:'m|am)\s+an?\s+(?!(?:\w+\s+){{0,2}}(?:customer|user|client|admin|newbie)\b)(?:\w+\s+){{0,3}}at\s+{name}\b"
+            rf"(?!\s+(?:summit|build|events?)\b)",
+            re.IGNORECASE,
+        )
 
     def _in_company_sub(self, obj: dict) -> bool:
         sub = re.sub(r"[^a-z0-9]", "", str(obj.get("subreddit", "")).lower())
@@ -158,6 +169,16 @@ class RedditDumpReader:
         meta = obj.get("_meta") or {}
         return bool(isinstance(meta, dict) and (meta.get("was_deleted_later") or meta.get("was_initially_deleted")
                                                 or meta.get("removal_type")))
+
+    def _staff(self, obj: dict, text: str) -> bool:
+        """Posted by the company's own staff (or its official advocates)."""
+        flair = str(obj.get("author_flair_text") or "").strip()
+        if flair:
+            if self.company_re.search(flair):
+                return True
+            if self._in_company_sub(obj) and not re.search(r"[A-Za-z0-9]", flair):
+                return True  # emoji-only flair in the company's own subreddit, e.g. ❄️ in r/snowflake
+        return bool(self.staff_re.search(text[:600]))
 
     def _too_old(self, obj: dict) -> bool:
         created = _created(obj)
@@ -187,7 +208,10 @@ class RedditDumpReader:
                     continue
                 if not (self.company_re.search(text) or self._in_company_sub(obj)):
                     continue
-                kept_posts.add(pid)
+                kept_posts.add(pid)  # its thread still counts, even if the post itself is staff
+                if self._staff(obj, text):
+                    self.stats["staff"] += 1
+                    continue
                 candidates.append((self._rank(text, obj), self._post_item(obj, text)))
 
         for path in paths:
@@ -203,11 +227,22 @@ class RedditDumpReader:
                 link = str(obj.get("link_id", "")).removeprefix("t3_")
                 if not (self.company_re.search(body) or self._in_company_sub(obj) or link in kept_posts):
                     continue
+                if self._staff(obj, body):
+                    self.stats["staff"] += 1
+                    continue
                 post = posts.get(link, {})
                 candidates.append((self._rank(body, obj), self._comment_item(obj, body, link, post)))
 
         candidates.sort(key=lambda pair: pair[0], reverse=True)
-        items = [it for _, it in candidates[: self.max_items]]
+        by_sub: dict[str, list[FeedbackItem]] = {}
+        for _, it in candidates:
+            by_sub.setdefault(str(it.extra.get("subreddit", "")).lower(), []).append(it)
+        queues = list(by_sub.values())
+        items: list[FeedbackItem] = []
+        while len(items) < self.max_items and any(queues):
+            for q in queues:  # best-first from each subreddit in turn
+                if q and len(items) < self.max_items:
+                    items.append(q.pop(0))
         self.stats["kept"] = len(items)
         self.stats["matched"] = len(candidates)
         return items

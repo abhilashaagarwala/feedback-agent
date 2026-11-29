@@ -274,6 +274,10 @@ def _reddit_files(folder):
          "author": "carol", "created_utc": ts((2025, 4, 1)), "score": 2, "removed_by_category": "moderator"},
         {"id": "p4", "subreddit": "snowflake", "title": "Resource monitors keep suspending our ETL",
          "selftext": "How do people set credit quotas?", "author": "dan", "created_utc": ts((2025, 5, 1)), "score": 8},
+        {"id": "p5", "subreddit": "snowflake", "title": "Announcing new warehouse features", "selftext": "From the team",
+         "author": "staffer", "author_flair_text": "❄️", "created_utc": ts((2025, 6, 1)), "score": 40},
+        {"id": "p6", "subreddit": "dataengineering", "title": "Snowflake tips", "selftext": "I work at Snowflake and here is how",
+         "author": "staffer2", "created_utc": ts((2025, 6, 2)), "score": 40},
         {"id": "p0", "subreddit": "dataengineering", "title": "Snowflake in 2023", "selftext": "old",
          "author": "erin", "created_utc": ts((2023, 1, 1)), "score": 50},
     ]
@@ -317,7 +321,7 @@ def test_imports_reads_reddit_dumps(tmp_path, settings, plan):
     p1 = by_url["https://www.reddit.com/r/dataengineering/comments/p1/snowflake_bill/"]
     assert p1.author == "Reddit r/dataengineering; user flair: Data Engineer, 40-person startup"
     assert "alice_secret" not in str([i.to_dict() for i in items])  # usernames never stored
-    assert "Reddit dumps:" in rep.note and "kept the top 4" in rep.note
+    assert "Reddit dumps:" in rep.note and "kept the top 4" in rep.note and "2 from Snowflake staff skipped" in rep.note
     assert p1.created_at == "2025-03-01" and p1.score == 120
 
 
@@ -328,3 +332,19 @@ def test_reddit_dump_cap_keeps_best_matches(tmp_path, plan):
     reader = RedditDumpReader(plan, None, max_items=1)
     items = reader.read(sorted(folder.iterdir()))
     assert len(items) == 1 and reader.stats["matched"] == 5  # includes the 2023 post when no --since
+    assert reader.stats["staff"] == 2
+
+
+def test_reddit_dump_shares_cap_across_subreddits(tmp_path, plan):
+    import json as _json
+
+    from feedback_scout.sources.redditdump import RedditDumpReader
+
+    rows = [{"id": f"s{i}", "subreddit": "snowflake", "title": f"Snowflake cost question {i}", "selftext": "credits cost",
+             "created_utc": 1740000000 + i, "score": 100} for i in range(10)]
+    rows += [{"id": f"d{i}", "subreddit": "dataengineering", "title": f"Snowflake vs others {i}", "selftext": "x",
+              "created_utc": 1740000000 + i, "score": 1} for i in range(3)]
+    (tmp_path / "x.jsonl").write_text("\n".join(_json.dumps(r) for r in rows), encoding="utf-8")
+    items = RedditDumpReader(plan, None, max_items=6).read([tmp_path / "x.jsonl"])
+    subs = [i.extra["subreddit"] for i in items]
+    assert subs.count("dataengineering") == 3 and subs.count("snowflake") == 3

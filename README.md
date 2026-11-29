@@ -288,9 +288,12 @@ feedback-scout run --company "Snowflake" --scope "customer pain points" \
 
 Subreddit dumps are mostly unrelated, so before labelling feedback-scout keeps
 only posts and comments that mention the company, are in a subreddit named
-after it (e.g. r/snowflake), or are comments on such a post. It ranks them by
-how many theme keywords they match and by score, and keeps the top 600. The
-coverage table shows how many were read, matched and kept. Items show up with
+after it (e.g. r/snowflake), or are comments on such a post. It skips posts by
+the company's own staff: a flair naming the company, an emoji-only flair in the
+company's subreddit (r/snowflake marks employees with ❄️), or "I work for
+<company>". It ranks the rest by how many theme keywords they match and by
+score, and keeps the top 800, shared evenly across subreddits. The coverage
+table shows how many were read, matched, skipped as staff and kept. Items show up with
 source `reddit`. Usernames aren't stored; the `who` field is the subreddit and
 the user's flair, which sometimes states role or company size. Items an archive
 restored after deletion are kept and marked `deleted_by_author_or_mod` in

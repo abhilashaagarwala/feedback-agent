@@ -86,7 +86,10 @@ LABEL_SYSTEM = """You label public feedback items for a customer research report
 For every item return one label:
 - relevant: does it say something about the experience of using {company}
   (or a direct alternative) that bears on one of the themes? Job posts, ads,
-  spam and off-topic mentions are not relevant.
+  spam and off-topic mentions are not relevant. Neither are posts by people
+  who work for {company} (e.g. "I work for {company}"), nor product
+  announcements, tutorials or promotions by vendors, partners or consultants,
+  unless they report a specific customer's problem.
 - theme: the best matching theme name from the list, exactly as written, or "other".
 - about_company: "yes" if the person is talking about {company} itself,
   "no" if about the category or a competitor, "unclear" otherwise.

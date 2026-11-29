@@ -91,7 +91,8 @@ class Imports(Source):
                 items.extend(found)
                 st = reader.stats
                 note += (f"; Reddit dumps: {st['read']:,} posts/comments read, {st.get('matched', 0):,} matched "
-                         f"{plan.company} or its threads, kept the top {st['kept']:,}")
+                         f"{plan.company} or its threads, {st['staff']:,} from {plan.company} staff skipped, "
+                         f"kept the top {st['kept']:,}")
             except Exception as exc:
                 report.errors.append(f"reddit dumps: {exc}")
         items = [i for i in items if within(i, since)]
