@@ -346,3 +346,15 @@ def test_relabel_missing_keeps_existing_labels(tmp_path, settings, plan):
     labels = relabel(tmp_path, plan, items, LLM(settings, client=client), log=lambda m: None, only_missing=True)
     assert [l.pain for l in labels] == ["p", "new"]
     assert len(client.messages.calls) == 1 and items[0].id not in client.messages.calls[0]["messages"][0]["content"]
+
+
+def test_dedupe_drops_same_text_at_different_urls():
+    from feedback_scout.models import FeedbackItem
+    from feedback_scout.pipeline import dedupe
+
+    body = "Building my first data pipeline on Snowflake, looking for guidance before our POC with dbt and Fivetran next month"
+    a = FeedbackItem(source="reddit", url="https://reddit.com/r/snowflake/comments/1", title="Pipeline", text=body)
+    b = FeedbackItem(source="reddit", url="https://reddit.com/r/snowflake/comments/2", title="Pipeline", text=body)
+    c = FeedbackItem(source="reddit", url="https://reddit.com/r/snowflake/comments/3", title="Other", text="thanks!")
+    d = FeedbackItem(source="reddit", url="https://reddit.com/r/snowflake/comments/4", title="Other", text="thanks!")
+    assert [i.url for i in dedupe([a, b, c, d])] == [a.url, c.url, d.url]  # short texts are never merged

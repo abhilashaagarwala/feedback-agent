@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -46,13 +47,29 @@ def make_source(name: str, settings: Settings, opts: RunOptions, llm: LLM | None
     return cls(settings)
 
 
+def _text_key(it: FeedbackItem) -> str:
+    words = re.findall(r"[a-z0-9]+", f"{it.title} {it.text}".lower())
+    return " ".join(words[:60]) if len(words) >= 12 else ""
+
+
 def dedupe(items: list[FeedbackItem]) -> list[FeedbackItem]:
+    """Drop repeats: the same URL, or the same text at a different URL (cross-posts,
+    reposts, the same review syndicated to two pages)."""
     best: dict[str, FeedbackItem] = {}
     for it in items:
         key = it.url.rstrip("/") or it.id
         if key not in best or len(it.text) > len(best[key].text):
             best[key] = it
-    return list(best.values())
+    seen: dict[str, FeedbackItem] = {}
+    out: list[FeedbackItem] = []
+    for it in best.values():
+        tk = _text_key(it)
+        if tk and tk in seen:
+            continue
+        if tk:
+            seen[tk] = it
+        out.append(it)
+    return out
 
 
 def round_robin(items: list[FeedbackItem], cap: int) -> list[FeedbackItem]:
