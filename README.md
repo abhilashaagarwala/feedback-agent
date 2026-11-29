@@ -274,6 +274,31 @@ next item...
 
 See `examples/imports/` for samples.
 
+**Reddit-format dumps**: `.jsonl` or `.json` files, or compressed `.zst` /
+`.gz`, containing Reddit post and comment objects (with `subreddit`,
+`created_utc`, and `title`/`selftext` or `body`), such as files you downloaded
+yourself. They're detected automatically. Drop them in your imports folder, any
+file names:
+
+```bash
+feedback-scout run --company "Snowflake" --scope "customer pain points" \
+  --sources hackernews,stackoverflow,github,web,reviewsites,imports \
+  --imports-dir imports/snowflake --since 2025-01-01 --split-scale --max-items 1000
+```
+
+Subreddit dumps are mostly unrelated, so before labelling feedback-scout keeps
+only posts and comments that mention the company, are in a subreddit named
+after it (e.g. r/snowflake), or are comments on such a post. It ranks them by
+how many theme keywords they match and by score, and keeps the top 600. The
+coverage table shows how many were read, matched and kept. Items show up with
+source `reddit`. Usernames aren't stored; the `who` field is the subreddit and
+the user's flair, which sometimes states role or company size. Items an archive
+restored after deletion are kept and marked `deleted_by_author_or_mod` in
+`items.jsonl`.
+
+`imports/` is in `.gitignore`, so these files stay on your computer. You're
+responsible for having the right to use any data you import.
+
 ## Responsible use
 
 - Use official APIs and follow each platform's terms. Don't add scrapers for

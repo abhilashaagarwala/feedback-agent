@@ -255,3 +255,76 @@ def test_by_size_mode_searches_per_theme(settings, plan):
     assert rep.queries_run == 1 + 3 * n_themes
     prompts = [c["messages"][0]["content"] for c in client.messages.calls]
     assert sum("MID-SIZE and SMALL" in p for p in prompts) == n_themes
+
+
+def _reddit_files(folder):
+    import json as _json
+    import zstandard
+
+    folder.mkdir(parents=True, exist_ok=True)
+    ts = lambda d: int(__import__("datetime").datetime(*d).timestamp())  # noqa: E731
+    posts = [
+        {"id": "p1", "subreddit": "dataengineering", "title": "Snowflake bill doubled after we added dbt jobs",
+         "selftext": "Our warehouse costs went up and we can't attribute credits per team.", "author": "alice_secret",
+         "author_flair_text": "Data Engineer, 40-person startup", "created_utc": ts((2025, 3, 1)), "score": 120,
+         "permalink": "/r/dataengineering/comments/p1/snowflake_bill/"},
+        {"id": "p2", "subreddit": "dataengineering", "title": "Favourite keyboard?", "selftext": "Off topic",
+         "author": "bob", "created_utc": ts((2025, 3, 2)), "score": 5},
+        {"id": "p3", "subreddit": "snowflake", "title": "Warehouse sizing question", "selftext": "[removed]",
+         "author": "carol", "created_utc": ts((2025, 4, 1)), "score": 2, "removed_by_category": "moderator"},
+        {"id": "p4", "subreddit": "snowflake", "title": "Resource monitors keep suspending our ETL",
+         "selftext": "How do people set credit quotas?", "author": "dan", "created_utc": ts((2025, 5, 1)), "score": 8},
+        {"id": "p0", "subreddit": "dataengineering", "title": "Snowflake in 2023", "selftext": "old",
+         "author": "erin", "created_utc": ts((2023, 1, 1)), "score": 50},
+    ]
+    comments = [
+        {"id": "c1", "subreddit": "dataengineering", "link_id": "t3_p1", "author": "frank",
+         "body": "We pay about $40k a month and cost attribution by tag is still painful for our finance team.",
+         "created_utc": ts((2025, 3, 2)), "score": 30},
+        {"id": "c2", "subreddit": "dataengineering", "link_id": "t3_p2", "author": "gina",
+         "body": "I like mechanical keyboards with brown switches, they are quiet enough for an office setting.",
+         "created_utc": ts((2025, 3, 3)), "score": 3},
+        {"id": "c3", "subreddit": "dataengineering", "link_id": "t3_p1", "author": "hal", "body": "[deleted]",
+         "created_utc": ts((2025, 3, 3)), "score": 1},
+        {"id": "c4", "subreddit": "dataengineering", "link_id": "t3_p1", "author": "ivy",
+         "body": "Restored text the author deleted later: Snowflake credits are confusing for our whole team.",
+         "created_utc": ts((2025, 3, 4)), "score": 9, "_meta": {"was_deleted_later": True}},
+    ]
+    (folder / "dataengineering_posts.jsonl").write_text("\n".join(_json.dumps(p) for p in posts), encoding="utf-8")
+    raw = "\n".join(_json.dumps(c) for c in comments).encode()
+    (folder / "dataengineering_comments.zst").write_bytes(zstandard.ZstdCompressor().compress(raw))
+    return folder
+
+
+def test_imports_reads_reddit_dumps(tmp_path, settings, plan):
+    from datetime import date
+
+    from feedback_scout.sources.imports import Imports
+
+    folder = _reddit_files(tmp_path / "imports")
+    items, rep = Imports(settings, folder=folder).collect(plan, date(2025, 1, 1), 25)
+    by_url = {i.url: i for i in items}
+    assert set(by_url) == {
+        "https://www.reddit.com/r/dataengineering/comments/p1/snowflake_bill/",
+        "https://www.reddit.com/comments/p4/",           # r/snowflake post, no company mention needed
+        "https://www.reddit.com/comments/p1/_/c1/",      # comment on a kept post
+        "https://www.reddit.com/comments/p1/_/c4/",      # restored after deletion: kept, and marked
+    }
+    assert by_url["https://www.reddit.com/comments/p1/_/c4/"].extra["deleted_by_author_or_mod"] is True
+    assert all(i.source == "reddit" for i in items)
+    c1 = by_url["https://www.reddit.com/comments/p1/_/c1/"]
+    assert c1.title == "Comment on: Snowflake bill doubled after we added dbt jobs"
+    p1 = by_url["https://www.reddit.com/r/dataengineering/comments/p1/snowflake_bill/"]
+    assert p1.author == "Reddit r/dataengineering; user flair: Data Engineer, 40-person startup"
+    assert "alice_secret" not in str([i.to_dict() for i in items])  # usernames never stored
+    assert "Reddit dumps:" in rep.note and "kept the top 4" in rep.note
+    assert p1.created_at == "2025-03-01" and p1.score == 120
+
+
+def test_reddit_dump_cap_keeps_best_matches(tmp_path, plan):
+    from feedback_scout.sources.redditdump import RedditDumpReader
+
+    folder = _reddit_files(tmp_path / "imports")
+    reader = RedditDumpReader(plan, None, max_items=1)
+    items = reader.read(sorted(folder.iterdir()))
+    assert len(items) == 1 and reader.stats["matched"] == 5  # includes the 2023 post when no --since

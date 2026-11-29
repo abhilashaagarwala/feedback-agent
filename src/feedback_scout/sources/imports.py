@@ -14,6 +14,9 @@ Supported formats
 - .json / .jsonl  objects with the same keys
 - .md / .txt      one review per block, blocks separated by a line "---".
                   Optional first lines "url: ...", "date: ...", "title: ...".
+- Reddit-format dumps (.jsonl/.json, or compressed .zst/.gz): posts and
+  comments with subreddit/created_utc fields, e.g. downloads you made from
+  Arctic Shift. Filtered to the company and themes; see redditdump.py.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from pathlib import Path
 
 from ..models import FeedbackItem, Plan, SourceReport
 from .base import Source, within
+from .redditdump import RedditDumpReader, iter_objects, looks_like_reddit_file
 
 TEXT_KEYS = ("text", "review", "body", "content", "comment", "feedback")
 EXTRA_TEXT_KEYS = ("likes", "dislikes", "pros", "cons", "what do you like best", "what do you dislike")
@@ -48,7 +52,8 @@ class Imports(Source):
             return []
         return sorted(
             p for p in self.folder.rglob("*")
-            if p.is_file() and p.suffix.lower() in {".csv", ".json", ".jsonl", ".md", ".txt"}
+            if p.is_file() and not p.name.startswith(".")
+            and p.suffix.lower() in {".csv", ".json", ".jsonl", ".md", ".txt", ".zst", ".gz"}
         )
 
     def status(self, plan: Plan | None = None) -> tuple[bool, str]:
@@ -67,15 +72,32 @@ class Imports(Source):
             report.status, report.note = "skipped", why
             return [], report
         items: list[FeedbackItem] = []
+        reddit_files: list[Path] = []
         for path in self._files():
             try:
-                items.extend(self.read_file(path))
+                if path.suffix.lower() in {".jsonl", ".json", ".zst", ".gz"} and looks_like_reddit_file(path):
+                    reddit_files.append(path)
+                else:
+                    items.extend(self.read_file(path))
             except Exception as exc:
                 report.errors.append(f"{path.name}: {exc}")
+        note = why
+        if reddit_files:
+            reader = RedditDumpReader(plan, since)
+            try:
+                found = reader.read(reddit_files)
+                for it in found:
+                    it.extra["file"] = "reddit dump"
+                items.extend(found)
+                st = reader.stats
+                note += (f"; Reddit dumps: {st['read']:,} posts/comments read, {st.get('matched', 0):,} matched "
+                         f"{plan.company} or its threads, kept the top {st['kept']:,}")
+            except Exception as exc:
+                report.errors.append(f"reddit dumps: {exc}")
         items = [i for i in items if within(i, since)]
         report.collected = len(items)
         report.status = "ok" if items or not report.errors else "error"
-        report.note = why if not report.errors else f"{why}; {len(report.errors)} file(s) failed"
+        report.note = note if not report.errors else f"{note}; {len(report.errors)} file(s) failed: {report.errors[0]}"
         return items, report
 
     # --- parsing -------------------------------------------------------------
@@ -92,8 +114,8 @@ class Imports(Source):
         elif suffix == ".json":
             data = json.loads(path.read_text(encoding="utf-8"))
             rows = data if isinstance(data, list) else data.get("items", [])
-        elif suffix == ".jsonl":
-            rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        elif suffix in {".jsonl", ".zst", ".gz"}:
+            rows = list(iter_objects(path))
         else:
             rows = self._text_blocks(path.read_text(encoding="utf-8"))
         label = self.label_for(path)
